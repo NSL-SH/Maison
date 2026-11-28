@@ -41,7 +41,10 @@ const cliUsage = `usage: maison <command>
   backup recover <engine>              reattach to the existing repository; its key on stdin
   oidc status                          print single sign-on: the setting, and each OIDC app's client
   oidc check                           check that the issuer and the registration endpoint answer
-  oidc resync|rotate|remove <app>      re-sync, rotate the secret of, or delete an app's OIDC client
+  oidc off|on <app>                    turn single sign-on off for an app, durably (client deleted, OIDC_* removed,
+                                       app restarted), or back on (client registered, app restarted)
+  oidc resync|rotate <app>             re-sync, or rotate the secret of, an app's OIDC client
+  oidc remove <app>                    retry deleting a stale client (an app whose SSO is off, an old provider's)
   lint <docker-compose.yml>…           check store compose files as Maison reads them (no server needed)
 
 Manageable settings: capabilities, feedback, oidc, onboarding, routing, smtp.
@@ -183,7 +186,7 @@ func parseCLI(args []string, stdin io.Reader) (method, path string, body []byte,
 			return http.MethodGet, "/oidc/check", nil, nil
 		}
 		return http.MethodGet, "/oidc", nil, nil
-	case "oidc resync", "oidc rotate", "oidc remove":
+	case "oidc off", "oidc on", "oidc resync", "oidc rotate", "oidc remove":
 		if len(args) != 3 {
 			return usage()
 		}

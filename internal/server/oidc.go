@@ -47,8 +47,10 @@ type oidcView struct {
 	Backchannel          string `json:"backchannel,omitempty"`
 	// TokenSet says a registration token is configured. Never the token, nor its
 	// reference: the page only needs to know whether to ask for one.
-	TokenSet   bool         `json:"token_set"`
-	AccountURL string       `json:"account_url,omitempty"`
+	TokenSet   bool   `json:"token_set"`
+	AccountURL string `json:"account_url,omitempty"`
+	// SignOutURL is where "Sign out" goes (usersettings.OIDC.SignOutURL).
+	SignOutURL string       `json:"sign_out_url,omitempty"`
 	Apps       []oidcAppRow `json:"apps"`
 }
 
@@ -77,6 +79,7 @@ func (s *Server) oidcView() oidcView {
 		v.Backchannel = o.Backchannel
 		v.TokenSet = o.Token != ""
 		v.AccountURL = o.AccountURL
+		v.SignOutURL = o.SignOutURL
 	}
 	if v.Mode == "" {
 		v.Mode = oidcprov.ModeNone
@@ -146,6 +149,7 @@ type oidcSettingBody struct {
 	Token                string `json:"token"`
 	Backchannel          string `json:"backchannel"`
 	AccountURL           string `json:"account_url"`
+	SignOutURL           string `json:"sign_out_url"`
 }
 
 // handlePutOIDC sets the oidc setting on a box where the deployment does not
@@ -186,6 +190,7 @@ func (s *Server) handlePutOIDC(w http.ResponseWriter, r *http.Request) {
 		Token:                ref,
 		Backchannel:          in.Backchannel,
 		AccountURL:           in.AccountURL,
+		SignOutURL:           in.SignOutURL,
 	}
 	n, err := usersettings.NormalizeOIDC(o)
 	if err != nil {
@@ -214,8 +219,8 @@ func (s *Server) handlePutOIDC(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleOIDCAppAction runs one of the owner's levers on an app's client:
-// POST /settings/oidc/apps/{id}/{action}, action resync, rotate or remove. It
-// answers with what was done and the page's new payload.
+// POST /settings/oidc/apps/{id}/{action}, action off, on, resync, rotate or
+// remove. It answers with what was done and the page's new payload.
 func (s *Server) handleOIDCAppAction(w http.ResponseWriter, r *http.Request) {
 	if !s.requireApps(w) {
 		return
@@ -226,6 +231,10 @@ func (s *Server) handleOIDCAppAction(w http.ResponseWriter, r *http.Request) {
 		err error
 	)
 	switch chi.URLParam(r, "action") {
+	case "off":
+		out, err = s.apps.OIDCOff(r.Context(), id)
+	case "on":
+		out, err = s.apps.OIDCOn(r.Context(), id)
 	case "resync":
 		out, err = s.apps.OIDCResync(r.Context(), id)
 	case "rotate":
@@ -265,7 +274,7 @@ func (s *Server) answerOIDCAction(w http.ResponseWriter, out apps.OIDCOutcome, e
 		switch {
 		case errors.Is(err, os.ErrNotExist):
 			status = http.StatusNotFound
-		case errors.Is(err, apps.ErrOIDCMode):
+		case errors.Is(err, apps.ErrOIDCMode), errors.Is(err, apps.ErrOIDCOff), errors.Is(err, apps.ErrOIDCLive):
 			status = http.StatusConflict
 		case errors.Is(err, apps.ErrOIDCInput):
 			status = http.StatusBadRequest
@@ -275,4 +284,21 @@ func (s *Server) answerOIDCAction(w http.ResponseWriter, out apps.OIDCOutcome, e
 	}
 	s.broadcastApps()
 	writeJSON(w, http.StatusOK, map[string]any{"outcome": out, "view": s.oidcView()})
+}
+
+// sessionView is what the dashboard's chrome needs to know about signing out.
+type sessionView struct {
+	// SignOutURL is where "Sign out" navigates; empty, the dashboard offers none.
+	SignOutURL string `json:"sign_out_url,omitempty"`
+}
+
+// handleGetSession tells the dashboard where "Sign out" goes, if anywhere. Maison
+// keeps no session of its own: whoever put a sign-in in front of it (a gate, an
+// identity provider) says where its sign-out is, in the oidc setting.
+func (s *Server) handleGetSession(w http.ResponseWriter, _ *http.Request) {
+	var v sessionView
+	if o := s.settings.Get().OIDC; o != nil {
+		v.SignOutURL = o.SignOutURL
+	}
+	writeJSON(w, http.StatusOK, v)
 }

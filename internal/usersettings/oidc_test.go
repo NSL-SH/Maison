@@ -100,3 +100,35 @@ func TestSetOIDC(t *testing.T) {
 		t.Fatalf("managed account_url = %+v", s.Get().OIDC)
 	}
 }
+
+// sign_out_url is an absolute http(s) URL or a path on the dashboard's origin, in
+// every mode, managed or not; anything a browser could read as another host, or
+// that is not a link at all, is refused.
+func TestOIDCSignOutURL(t *testing.T) {
+	for _, ok := range []string{"/AppShield/logout", "/logout?rd=/", "https://auth.box.example/logout", "http://10.0.0.2/signout"} {
+		n, err := NormalizeOIDC(OIDC{Mode: "none", SignOutURL: " " + ok + " "})
+		if err != nil || n.SignOutURL != ok {
+			t.Errorf("%q: %+v, %v", ok, n, err)
+		}
+	}
+	for _, bad := range []string{"//evil.example/logout", "/\\evil.example", "javascript:alert(1)", "logout", "ftp://x/y", "/log out", "https://", "/a\nb"} {
+		if _, err := NormalizeOIDC(OIDC{Mode: "none", SignOutURL: bad}); err == nil {
+			t.Errorf("%q was accepted", bad)
+		}
+	}
+	// Kept in every mode, and through Manage.
+	n, err := NormalizeOIDC(OIDC{Mode: "manual", Issuer: "https://idp.example", SignOutURL: "/AppShield/logout"})
+	if err != nil || n.SignOutURL != "/AppShield/logout" {
+		t.Fatalf("manual: %+v, %v", n, err)
+	}
+	s := newStore(t)
+	if err := s.Manage("oidc", "mesh", json.RawMessage(`{"mode":"none","sign_out_url":"/AppShield/logout"}`), hasAll); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Get().OIDC; got == nil || got.SignOutURL != "/AppShield/logout" {
+		t.Fatalf("managed = %+v", got)
+	}
+	if err := s.Manage("oidc", "mesh", json.RawMessage(`{"mode":"none","sign_out_url":"//evil.example"}`), hasAll); err == nil {
+		t.Fatal("Manage accepted a protocol-relative sign_out_url")
+	}
+}

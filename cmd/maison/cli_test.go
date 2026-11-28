@@ -31,6 +31,8 @@ func TestParseCLI(t *testing.T) {
 		{"oidc resync immich", "", "POST", "/oidc/apps/immich/resync", ""},
 		{"oidc rotate immich", "", "POST", "/oidc/apps/immich/rotate", ""},
 		{"oidc remove immich", "", "POST", "/oidc/apps/immich/remove", ""},
+		{"oidc off immich", "", "POST", "/oidc/apps/immich/off", ""},
+		{"oidc on immich", "", "POST", "/oidc/apps/immich/on", ""},
 	}
 	for _, c := range cases {
 		m, p, b, err := parseCLI(strings.Fields(c.args), strings.NewReader(c.stdin))

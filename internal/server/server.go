@@ -666,6 +666,8 @@ func New(cfg config.Config, uiFS fs.FS) http.Handler {
 		r.Get("/settings/routing", s.handleGetRouting)
 		r.Put("/settings/routing", s.handlePutRouting)
 		r.Post("/settings/routing/preview", s.handlePreviewRouting)
+		// Where "Sign out" goes, for the dashboard's menu. See oidc.go.
+		r.Get("/session", s.handleGetSession)
 		r.Get("/settings/oidc", s.handleGetOIDC)
 		r.Put("/settings/oidc", s.handlePutOIDC)
 		r.Get("/settings/oidc/check", s.handleCheckOIDC)

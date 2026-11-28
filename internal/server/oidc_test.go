@@ -329,19 +329,48 @@ func TestOIDCResyncRotateRemove(t *testing.T) {
 		t.Fatalf("a successful re-sync left the incident open: %+v", a.View.Apps[0])
 	}
 
-	// Remove: DELETE at the provider, the state gone, the env's client blanked.
-	a = act(t, h, http.MethodPost, base+"remove", "", http.StatusOK)
-	if a.Outcome.ClientID != "c3" || idp.count("DELETE /clients/c3") != 1 {
-		t.Fatalf("remove = %+v, calls %v", a.Outcome, idp.calls)
+	// Remove is refused for the client the app signs in with: that is "off".
+	a = act(t, h, http.MethodPost, base+"remove", "", http.StatusConflict)
+	if idp.count("DELETE /clients/c3") != 0 || !strings.Contains(a.Error, "turn single sign-on off") {
+		t.Fatalf("remove of the live client = %+v, calls %v", a, idp.calls)
+	}
+
+	// Off: DELETE at the provider, the state and every OIDC_* gone, the opt-out kept.
+	a = act(t, h, http.MethodPost, base+"off", "", http.StatusOK)
+	if a.Outcome.Action != "off" || a.Outcome.ClientID != "c3" || idp.count("DELETE /clients/c3") != 1 {
+		t.Fatalf("off = %+v, calls %v", a.Outcome, idp.calls)
 	}
 	if _, err := os.Stat(filepath.Join(dir, oidcprov.StateFile)); !os.IsNotExist(err) {
 		t.Fatalf("state file still there: %v", err)
 	}
-	if env := appEnv(t, dir); env["OIDC_CLIENT_ID"] != "" || env["OIDC_CLIENT_SECRET"] != "" {
-		t.Fatalf("env after remove = %v", env)
+	env := appEnv(t, dir)
+	for _, k := range oidcprov.Vars {
+		if _, ok := env[k]; ok {
+			t.Fatalf("env after off = %v", env)
+		}
 	}
-	if r := a.View.Apps[0]; r.Registered || r.ClientID != "" {
-		t.Fatalf("row after remove = %+v", r)
+	if r := a.View.Apps[0]; !r.Off || r.Registered || r.ClientID != "" {
+		t.Fatalf("row after off = %+v", r)
+	}
+	if _, body := getView(t, h); !strings.Contains(body, `"sso_off":true`) {
+		t.Fatalf("view = %s", body)
+	}
+	// While off: re-sync and rotate are refused, remove has nothing to do.
+	act(t, h, http.MethodPost, base+"resync", "", http.StatusConflict)
+	act(t, h, http.MethodPost, base+"rotate", "", http.StatusConflict)
+	act(t, h, http.MethodPost, base+"remove", "", http.StatusOK)
+	posts := idp.count("POST /reg")
+
+	// On: a new registration and its variables.
+	a = act(t, h, http.MethodPost, base+"on", "", http.StatusOK)
+	if a.Outcome.Action != "on" || !a.Outcome.NewClient || a.Outcome.ClientID != "c4" || idp.count("POST /reg") != posts+1 {
+		t.Fatalf("on = %+v, calls %v", a.Outcome, idp.calls)
+	}
+	if env := appEnv(t, dir); env["OIDC_CLIENT_ID"] != "c4" || env["OIDC_CLIENT_SECRET"] != "secret-c4" {
+		t.Fatalf("env after on = %v", env)
+	}
+	if r := a.View.Apps[0]; r.Off || !r.Registered {
+		t.Fatalf("row after on = %+v", r)
 	}
 
 	// Unknown app, unknown action.
@@ -446,6 +475,48 @@ func TestOIDCOnTheAdminSocket(t *testing.T) {
 	code, body := call(t, h, http.MethodGet, "/oidc", "")
 	if code != http.StatusOK || !strings.Contains(body, `"client_id":"c1"`) {
 		t.Fatalf("status = %d: %s", code, body)
+	}
+	// maison oidc off / on.
+	if code, body := call(t, h, http.MethodPost, "/oidc/apps/immich/off", ""); code != http.StatusOK || !strings.Contains(body, `"sso_off":true`) {
+		t.Fatalf("off = %d: %s", code, body)
+	}
+	if code, body := call(t, h, http.MethodPost, "/oidc/apps/immich/on", ""); code != http.StatusOK || !strings.Contains(body, `"client_id":"c2"`) {
+		t.Fatalf("on = %d: %s", code, body)
+	}
+}
+
+// sign_out_url: the owner sets it on an unmanaged box, it is validated, and the
+// dashboard's chrome reads it from /api/session; unset, there is nothing to show.
+func TestOIDCSignOutURL(t *testing.T) {
+	s, h, idp, _ := oidcBox(t)
+	h.(chi.Router).Get("/api/session", s.handleGetSession)
+
+	if code, body := call(t, h, http.MethodGet, "/api/session", ""); code != http.StatusOK || body != "{}\n" {
+		t.Fatalf("session, unset = %d %q", code, body)
+	}
+	if code, body := call(t, h, http.MethodPut, "/api/settings/oidc", `{"mode":"none","sign_out_url":"//evil.example"}`); code != http.StatusBadRequest || !strings.Contains(body, "sign_out_url") {
+		t.Fatalf("bad sign_out_url = %d: %s", code, body)
+	}
+	if code, body := call(t, h, http.MethodPut, "/api/settings/oidc", `{"mode":"none","sign_out_url":"/AppShield/logout"}`); code != http.StatusOK || !strings.Contains(body, `"sign_out_url":"/AppShield/logout"`) {
+		t.Fatalf("PUT = %d: %s", code, body)
+	}
+	if code, body := call(t, h, http.MethodGet, "/api/session", ""); code != http.StatusOK || !strings.Contains(body, `"sign_out_url":"/AppShield/logout"`) {
+		t.Fatalf("session = %d: %s", code, body)
+	}
+
+	// Managed: the deployment's value, read-only.
+	raw := fmt.Sprintf(`{"mode":"manual","issuer":%q,"sign_out_url":"https://auth.box.example/logout"}`, idp.srv.URL)
+	if err := s.settings.Manage("oidc", "mesh", json.RawMessage(raw), s.secrets.Has); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := getView(t, h); v.SignOutURL != "https://auth.box.example/logout" || v.ManagedBy != "mesh" {
+		t.Fatalf("view = %+v", v)
+	}
+	if code, _ := call(t, h, http.MethodPut, "/api/settings/oidc", `{"mode":"none","sign_out_url":"/x"}`); code != http.StatusConflict {
+		t.Fatalf("PUT on a managed setting = %d", code)
+	}
+	if _, body := call(t, h, http.MethodGet, "/api/session", ""); !strings.Contains(body, "https://auth.box.example/logout") {
+		t.Fatalf("session = %s", body)
 	}
 }
 

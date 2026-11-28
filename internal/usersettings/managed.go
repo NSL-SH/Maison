@@ -96,6 +96,12 @@ type OIDC struct {
 	// provider's console, or the deployment's account page), linked from the SSO
 	// settings page. Optional, in every mode.
 	AccountURL string `json:"account_url,omitempty"`
+	// SignOutURL is where the deployment signs a user out of the box (its gate's
+	// or its identity provider's logout): an absolute http(s) URL, or a path on
+	// the dashboard's own origin (/…, never //…). When set, the dashboard offers
+	// "Sign out" as a plain navigation there; unset, it offers nothing, since
+	// Maison has no session of its own to end. Optional, in every mode.
+	SignOutURL string `json:"sign_out_url,omitempty"`
 }
 
 // OIDC modes and back-channel choices. Wire format: the deployment sends them.
@@ -126,6 +132,12 @@ func normalizeOIDC(v OIDC) (OIDC, error) {
 			return v, fmt.Errorf("oidc: account_url %w", err)
 		}
 	}
+	v.SignOutURL = strings.TrimSpace(v.SignOutURL)
+	if v.SignOutURL != "" {
+		if err := signOutURL(v.SignOutURL); err != nil {
+			return v, fmt.Errorf("oidc: sign_out_url %w", err)
+		}
+	}
 	if v.Mode == "" {
 		v.Mode = OIDCModeNone
 	}
@@ -139,7 +151,7 @@ func normalizeOIDC(v OIDC) (OIDC, error) {
 	}
 	switch v.Mode {
 	case OIDCModeNone:
-		return OIDC{Mode: OIDCModeNone, AccountURL: v.AccountURL}, nil
+		return OIDC{Mode: OIDCModeNone, AccountURL: v.AccountURL, SignOutURL: v.SignOutURL}, nil
 	case OIDCModeDCR:
 		if err := httpURL(v.RegistrationEndpoint); err != nil {
 			return v, fmt.Errorf("oidc: registration_endpoint %w", err)
@@ -398,6 +410,29 @@ func httpURL(raw string) error {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return fmt.Errorf("must be an absolute http(s) URL, got %q", raw)
+	}
+	return nil
+}
+
+// signOutURL accepts an absolute http(s) URL, or a path on the dashboard's own
+// origin: one starting with a single "/". "//host" and "/\host" are refused —
+// browsers read both as another host — and so is anything with a space or a
+// control character, which a link would not carry as written.
+func signOutURL(raw string) error {
+	if strings.ContainsFunc(raw, func(r rune) bool { return r <= ' ' || r == 0x7f || r == '\\' }) {
+		return fmt.Errorf("must be an http(s) URL or a path starting with /, without spaces or backslashes, got %q", raw)
+	}
+	if strings.HasPrefix(raw, "/") {
+		if strings.HasPrefix(raw, "//") {
+			return fmt.Errorf("must be an http(s) URL or a path starting with a single /, got %q", raw)
+		}
+		if _, err := url.Parse(raw); err != nil {
+			return fmt.Errorf("is not a valid path: %q", raw)
+		}
+		return nil
+	}
+	if err := httpURL(raw); err != nil {
+		return fmt.Errorf("must be an absolute http(s) URL or a path starting with /, got %q", raw)
 	}
 	return nil
 }
