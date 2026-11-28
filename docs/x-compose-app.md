@@ -904,6 +904,13 @@ The registration is in `<appDir>/.oidc.json` (owner-only): client id, management
 registration access token, and hashes of the metadata and secret last sent. Delete it
 to make the next up register a new client.
 
+- **Off for one app.** The owner can turn single sign-on off per app (Settings › Single
+  sign-on, `maison oidc off <app>`): the client is deleted, none of the `OIDC_*` above is
+  written (nor any `OIDC_*` from `.env.app`) until it is turned on again, and a running
+  app is restarted without them. The app then sees exactly what it sees on a box without
+  SSO, so the "render the disabled form when `OIDC_CLIENT_ID` is empty" rule above is
+  what makes the switch work. See [`config.md`](./config.md#the-sso-settings-page).
+
 Do not declare `OIDC_*` under `variables` or `secrets` beside `oidc` (`maison lint`
 refuses it), and do not declare `oidc` on an app behind an AppShield gate: the gate
 gets its SSO from `.env.app` ([`app-env.md`](./app-env.md#single-sign-on-for-gated-apps)).

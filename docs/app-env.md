@@ -223,6 +223,13 @@ its own at the deployment's identity provider, configured by the managed `oidc` 
 | Configured by | `.env.app` | the managed `oidc` setting |
 | Client | one per app (registrar) or one shared | one per app, registered by Maison |
 | Variables | from `.env.app` | written per app: `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_DISCOVERY_URL` |
+| Per-app off switch | — | Settings › Single sign-on, `maison oidc off\|on <app>`: while off the app gets none of its own `OIDC_*` **and none of this file's `OIDC_*`** either |
+
+When the owner turns single sign-on off for a native OIDC app, Maison removes the
+`OIDC_*` this file sets from that app's `.env` on every up, after syncing the rest of
+the file, so a deployment-wide client (or registrar address) set here does not sign that
+app in either. Every other app keeps receiving them. See
+[`config.md`](./config.md#the-sso-settings-page).
 
 The per-app values are written on every up after this file is applied, so an
 `OIDC_ISSUER_URL` here meant for the gates never reaches a native app. The two never
