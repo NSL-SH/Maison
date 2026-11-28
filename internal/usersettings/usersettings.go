@@ -119,8 +119,9 @@ type Settings struct {
 	// managed.go), never by a user edit. Nil is the normal state of a standalone box.
 	Feedback   *Feedback   `json:"feedback,omitempty"`
 	Onboarding *Onboarding `json:"onboarding,omitempty"`
-	// OIDC is the deployment's single sign-on for apps with native OpenID Connect
-	// (managed.go, internal/oidcprov). The deployment's, like Feedback.
+	// OIDC is the box's single sign-on for apps with native OpenID Connect
+	// (managed.go, internal/oidcprov). Normally the deployment's; where it is not
+	// managed, the owner sets it with SetOIDC (the SSO page), never through Set.
 	OIDC *OIDC `json:"oidc,omitempty"`
 
 	// Managed names the settings the deployment owns, and who that is, by setting
@@ -233,6 +234,25 @@ func (s *Store) SetRouting(r *routing.Setting) error {
 	}
 	next := s.cur
 	next.Routing = r
+	if err := s.write(next); err != nil {
+		return err
+	}
+	s.cur = next
+	return nil
+}
+
+// SetOIDC replaces the oidc setting — nil switches single sign-on off — on a box
+// where the deployment does not manage it. Like SetRouting it refuses, rather than
+// drops, an edit of a managed setting. o must be normalized (NormalizeOIDC), with its
+// token already a secret reference: the caller owns the secret store.
+func (s *Store) SetOIDC(o *OIDC) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, managed := s.cur.Managed["oidc"]; managed {
+		return ErrManaged
+	}
+	next := s.cur
+	next.OIDC = o
 	if err := s.write(next); err != nil {
 		return err
 	}

@@ -72,3 +72,31 @@ func TestManagedOIDCModes(t *testing.T) {
 		}
 	}
 }
+
+// On a box nobody manages it on, the owner sets the oidc setting (SetOIDC); a
+// managed one is refused, and account_url is validated in every mode.
+func TestSetOIDC(t *testing.T) {
+	s := newStore(t)
+	n, err := NormalizeOIDC(OIDC{Mode: "none", AccountURL: " https://idp.example/account "})
+	if err != nil || n.AccountURL != "https://idp.example/account" {
+		t.Fatalf("normalize = %+v, %v", n, err)
+	}
+	if err := s.SetOIDC(&n); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Get().OIDC; got == nil || got.AccountURL != n.AccountURL {
+		t.Fatalf("stored = %+v", got)
+	}
+	if _, err := NormalizeOIDC(OIDC{Mode: "manual", Issuer: "https://idp", AccountURL: "javascript:alert(1)"}); err == nil {
+		t.Fatal("a non-http account_url was accepted")
+	}
+	if err := s.Manage("oidc", "mesh", json.RawMessage(`{"mode":"none","account_url":"https://acc.example"}`), hasAll); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetOIDC(&OIDC{Mode: OIDCModeNone}); err != ErrManaged {
+		t.Fatalf("SetOIDC on a managed setting = %v", err)
+	}
+	if s.Get().OIDC.AccountURL != "https://acc.example" {
+		t.Fatalf("managed account_url = %+v", s.Get().OIDC)
+	}
+}

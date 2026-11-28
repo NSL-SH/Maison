@@ -70,9 +70,10 @@ type Onboarding struct {
 	Token    string `json:"token,omitempty"`
 }
 
-// OIDC is how the deployment gives apps with native OpenID Connect a client of their
-// own (internal/oidcprov, docs/config.md). Never user-editable: it names the
-// deployment's identity provider and the token that registers clients with it.
+// OIDC is how the box gives apps with native OpenID Connect a client of their own
+// (internal/oidcprov, docs/config.md). A deployment normally manages it, and then it
+// is read-only; on a box where nobody does, the owner sets it on the SSO settings
+// page (Store.SetOIDC), never through the generic settings PUT.
 //
 // It is provider-neutral. Mode dcr registers through RFC 7591 at
 // RegistrationEndpoint, with Token as the initial access token, and updates and
@@ -91,6 +92,10 @@ type OIDC struct {
 	// apps), public (https://<APP_URL host>/<path>), or off (none registered).
 	// Empty means off.
 	Backchannel string `json:"backchannel,omitempty"`
+	// AccountURL is where the box's user accounts are managed (the identity
+	// provider's console, or the deployment's account page), linked from the SSO
+	// settings page. Optional, in every mode.
+	AccountURL string `json:"account_url,omitempty"`
 }
 
 // OIDC modes and back-channel choices. Wire format: the deployment sends them.
@@ -115,6 +120,12 @@ func normalizeOIDC(v OIDC) (OIDC, error) {
 	v.RegistrationEndpoint = strings.TrimSpace(v.RegistrationEndpoint)
 	v.Issuer = strings.TrimRight(strings.TrimSpace(v.Issuer), "/")
 	v.Backchannel = strings.ToLower(strings.TrimSpace(v.Backchannel))
+	v.AccountURL = strings.TrimSpace(v.AccountURL)
+	if v.AccountURL != "" {
+		if err := httpURL(v.AccountURL); err != nil {
+			return v, fmt.Errorf("oidc: account_url %w", err)
+		}
+	}
 	if v.Mode == "" {
 		v.Mode = OIDCModeNone
 	}
@@ -128,7 +139,7 @@ func normalizeOIDC(v OIDC) (OIDC, error) {
 	}
 	switch v.Mode {
 	case OIDCModeNone:
-		return OIDC{Mode: OIDCModeNone}, nil
+		return OIDC{Mode: OIDCModeNone, AccountURL: v.AccountURL}, nil
 	case OIDCModeDCR:
 		if err := httpURL(v.RegistrationEndpoint); err != nil {
 			return v, fmt.Errorf("oidc: registration_endpoint %w", err)
@@ -146,6 +157,10 @@ func normalizeOIDC(v OIDC) (OIDC, error) {
 	}
 	return v, nil
 }
+
+// NormalizeOIDC validates an oidc value and fills its defaults, the same way for a
+// deployment's Manage and for the owner's edit on the SSO settings page.
+func NormalizeOIDC(v OIDC) (OIDC, error) { return normalizeOIDC(v) }
 
 // IsManaged reports whether setting name is owned by the deployment, and by whom.
 func (s Settings) IsManaged(name string) (string, bool) {
