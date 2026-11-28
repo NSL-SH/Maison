@@ -248,3 +248,44 @@ x-compose-app:
 		}
 	}
 }
+
+func TestLintOIDC(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	good := write("good.yml", `services: {immich: {image: a:1, container_name: immich, expose: ["2283"]}}
+x-compose-app:
+  title: {en_us: Immich}
+  routes: [{service: immich, upstream-port: "2283"}]
+  oidc: {callbacks: [/auth/login], backchannel_logout: /api/oauth/backchannel-logout}
+`)
+	bad := write("bad.yml", `services: {a: {image: a:1}, b: {image: b:1}}
+x-compose-app:
+  title: {en_us: App}
+  variables: {OIDC_CLIENT_ID: x}
+  oidc: {callbacks: ["https://x/cb"], backchannel_logout: /logout}
+`)
+	var out, errOut bytes.Buffer
+	if code := runCLI([]string{"lint", good}, nil, &out, &errOut); code != 0 {
+		t.Fatalf("good file: code %d, out %q", code, out.String())
+	}
+	out.Reset()
+	if code := runCLI([]string{"lint", bad}, nil, &out, &errOut); code != 1 {
+		t.Fatalf("code = %d, want 1", code)
+	}
+	for _, want := range []string{
+		"oidc.callbacks[0]",
+		"oidc: no callbacks",
+		"oidc.backchannel_logout: cannot tell which service",
+		"variables.OIDC_CLIENT_ID",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+}

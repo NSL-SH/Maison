@@ -25,6 +25,10 @@ type File struct {
 // Service is a minimal view of one compose service.
 type Service struct {
 	Image string `yaml:"image,omitempty"`
+	// ContainerName is the service's `container_name:`, the host name other
+	// containers on its networks reach it at. Read for an OIDC client's internal
+	// back-channel logout URI (internal/oidcprov).
+	ContainerName string `yaml:"container_name,omitempty"`
 	// Expose is the service's `expose:` list, each entry as written (`80`, `"80/tcp"`).
 	Expose []string `yaml:"expose,omitempty"`
 	// Ports is the service's `ports:` list, each entry as written: a short-syntax
@@ -49,6 +53,46 @@ func (s Service) Pulled() bool {
 		return false
 	}
 	return true
+}
+
+// MainService is the service that serves the app's web UI: the service of its first
+// web-UI route, else of its first route, else the app's only service. It returns
+// that service's name and the host name its siblings reach it at — its
+// container_name, or the service name when it sets none. Both are "" when the
+// file does not say (several services, and no route naming one).
+func (f *File) MainService(a *xcomposeapp.App) (service, host string) {
+	if f == nil {
+		return "", ""
+	}
+	if a != nil {
+		for _, r := range a.Routes {
+			if r.IsWebUI() && r.Service != "" {
+				service = r.Service
+				break
+			}
+		}
+		if service == "" {
+			for _, r := range a.Routes {
+				if r.Service != "" {
+					service = r.Service
+					break
+				}
+			}
+		}
+	}
+	if service == "" && len(f.Services) == 1 {
+		for n := range f.Services {
+			service = n
+		}
+	}
+	svc, ok := f.Services[service]
+	if !ok {
+		return "", ""
+	}
+	if svc.ContainerName != "" && !strings.Contains(svc.ContainerName, "${") {
+		return service, svc.ContainerName
+	}
+	return service, service
 }
 
 // Exposed maps every service to the ports it lists under `expose:` — what route

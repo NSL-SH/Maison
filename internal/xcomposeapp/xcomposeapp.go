@@ -221,6 +221,11 @@ type App struct {
 	// block and the app still installs and runs; only the popup is missing.
 	Credentials []Credential `yaml:"credentials,omitempty"`
 
+	// OIDC asks for an OpenID Connect client of the app's own, provisioned by
+	// Maison when the deployment offers single sign-on. Only an app with native
+	// OIDC declares it; one behind an AppShield gate does not. See oidc.go.
+	OIDC *OIDC `yaml:"oidc,omitempty"`
+
 	// Problems are the declarations Parse refused and dropped: user-facing strings
 	// that are not a locale map with an en_us entry (see localized.go),
 	// requirements it cannot read (see requirements.go), and cost / accounts /
@@ -889,6 +894,10 @@ func Parse(ext map[string]any) (*App, error) {
 	}
 	if a.Schema != 0 && a.Schema > SchemaVersion {
 		return nil, ErrUnsupportedVersion
+	}
+	if a.OIDC != nil {
+		problems = append(problems, a.OIDC.Problems...)
+		a.OIDC.Problems = nil
 	}
 	a.Problems = problems
 	a.foldMinMemory()

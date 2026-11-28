@@ -78,12 +78,43 @@ func lintFile(path string) []string {
 		out = append(out, lintCredentials(dir, f.XComposeApp, a.Credentials)...)
 		out = append(out, lintPublishedPorts(f, a)...)
 		out = append(out, lintInputs(path, a)...)
+		out = append(out, lintOIDC(f, a)...)
 	}
 	if d, err := f.Data(); err != nil {
 		out = append(out, err.Error())
 	} else {
 		for _, m := range d.Migrations {
 			out = append(out, missingFile(dir, fmt.Sprintf("migration %d", m.ID), m.Script)...)
+		}
+	}
+	return out
+}
+
+// oidcVars are the .env keys Maison writes for an app that declares `oidc`.
+var oidcVars = []string{"OIDC_ISSUER_URL", "OIDC_DISCOVERY_URL", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET"}
+
+// lintOIDC checks an `oidc` block for what Parse cannot see on its own: a client
+// with nowhere to redirect to, a back-channel logout path with no container to
+// reach, and a listing that declares the variables Maison writes itself.
+func lintOIDC(f *composefile.File, a *xcomposeapp.App) []string {
+	if a.OIDC == nil {
+		return nil
+	}
+	var out []string
+	if len(a.OIDC.Callbacks) == 0 {
+		out = append(out, "oidc: no callbacks: a client without a redirect URI cannot sign anyone in")
+	}
+	if a.OIDC.BackchannelLogout != "" {
+		if _, host := f.MainService(a); host == "" {
+			out = append(out, "oidc.backchannel_logout: cannot tell which service serves the app: name it on the first route (routes: [{service: …}])")
+		}
+	}
+	for _, k := range oidcVars {
+		if _, ok := a.Variables[k]; ok {
+			out = append(out, fmt.Sprintf("variables.%s: Maison writes it for an app that declares oidc; drop it from variables", k))
+		}
+		if _, ok := a.Secrets[k]; ok {
+			out = append(out, fmt.Sprintf("secrets.%s: Maison writes it for an app that declares oidc; drop it from secrets", k))
 		}
 	}
 	return out
