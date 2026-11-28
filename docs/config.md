@@ -37,7 +37,7 @@ Both Maison-owned files are written atomically (temp file + rename).
 | `feedback` | `{url, token}` | `token` should be a secret reference. Never user-editable. |
 | `capabilities` | `{"public-ip": "yes", …}` | What the box offers apps, overriding detection: capability name (`public-ip`, `gpu-nvidia`, `gpu-dri`) → `auto` \| `yes` \| `no`; absent is `auto`. The store hides apps that require a capability the box effectively lacks. See [Capabilities](#capabilities). |
 | `onboarding` | `{check_url, token}` | While set, every browser navigation asks `check_url` whether setup is owed, and is redirected to the deployment's setup page when it is. `token` is optional and may be a secret reference. Never user-editable. See [The onboarding check](#the-onboarding-check). |
-| `oidc` | `{mode, registration_endpoint, issuer, token, backchannel}` | The identity provider apps with native OIDC get a client at. `mode` is `dcr`, `manual` or `none`; `token` should be a secret reference. Never user-editable. See [Single sign-on for native OIDC apps](#single-sign-on-for-native-oidc-apps). |
+| `oidc` | `{mode, registration_endpoint, issuer, token, backchannel, account_url}` | The identity provider apps with native OIDC get a client at. `mode` is `dcr`, `manual` or `none`; `token` should be a secret reference. Unmanaged, the owner edits it on Settings › Single sign-on (`PUT /api/settings/oidc`), never through `PUT /api/settings`. See [Single sign-on for native OIDC apps](#single-sign-on-for-native-oidc-apps). |
 
 On disk each of these is wrapped:
 
@@ -133,6 +133,7 @@ any provider fits: Keycloak, Zitadel, or a front for Dex such as mesh-auth's.
 | `registration_endpoint` | `dcr` only, required: the RFC 7591 endpoint Maison POSTs to. |
 | `issuer` | Required in `dcr` and `manual`: written as the app's `OIDC_ISSUER_URL` (a trailing `/` is dropped). |
 | `token` | `dcr` only, required: the initial access token, sent as `Authorization: Bearer`. A secret reference. |
+| `account_url` | Optional, any mode: where the box's user accounts are managed (the provider's console, the deployment's account page). Settings › Single sign-on links to it. |
 | `backchannel` | Where the provider reaches an app's `backchannel_logout` path: `internal` (`http://<container_name><path>`, the provider shares a network with the apps), `public` (`https://<APP_URL host><path>`) or `off` (the default; none registered). |
 
 In mode `dcr`, on an app's up:
@@ -163,6 +164,42 @@ EOF
 ```
 
 A changed setting reaches each app on its next up (start, restart, update).
+
+### The SSO settings page
+
+Settings › Single sign-on shows the setting (its mode, "Managed by <owner>" when it is
+managed), checks from the box that the issuer's discovery document answers and names the
+issuer, and that the registration endpoint answers a token-less `GET` (any answer but a
+404 or 5xx counts; nothing is registered). It lists every installed app that declares an
+`oidc` block, with its client id, redirect URI count, last sync (when the provider last
+accepted the registration) and its open `app.oidc` incident. Per app, each confirmed in
+the page:
+
+- **Re-sync** (`dcr`): a `PUT` even when nothing changed, or a `POST` when the provider
+  lost the client (401/404), the `.env` lost the secret, or there was none. The app is
+  brought up again only when its variables changed and it is running.
+- **Rotate secret** (`dcr`): a new `POST`; its secret goes into the `.env`, the app is
+  brought up again, and the old client is deleted afterwards. A provider that answers the
+  `POST` with 409 gets the old client deleted first.
+- **Remove client**: the RFC 7592 `DELETE`, then `.oidc.json` goes and, outside mode
+  `manual`, the `.env`'s client id and secret are blanked. The app is not restarted; its
+  next up registers a new client while the box still provisions them.
+- **Client ID and secret** (`manual`): the redirect URIs to register by hand, and a form
+  that stores the id and secret in the app's `.env` (masked, like a declared secret), then
+  brings the app up again. A blank secret keeps the stored one.
+
+A failed action raises the same `app.oidc:<app>` incident an up would. The API:
+
+| | |
+|---|---|
+| `GET /api/settings/oidc` | The setting (the token only as `token_set`), `effective_mode`, and the apps. |
+| `GET /api/settings/oidc/check` | `{discovery, registration}`: `{url, ok, status, detail}` each. |
+| `PUT /api/settings/oidc` | `{mode, registration_endpoint, issuer, token, backchannel, account_url}`, unmanaged only (409 otherwise). A typed `token` is stored as the secret `oidc_registration_token_user`; blank keeps it. |
+| `POST /api/settings/oidc/apps/{id}/{resync\|rotate\|remove}` | `{outcome, view}`; 409 in a mode that does not allow it, 502 when the provider refuses. |
+| `PUT /api/settings/oidc/apps/{id}/manual` | `{client_id, client_secret}`, mode `manual` only. |
+
+The same read-outs and levers are on the admin socket, for a shell on the box:
+`maison oidc status`, `maison oidc check`, `maison oidc resync|rotate|remove <app>`.
 
 ## Secrets
 
