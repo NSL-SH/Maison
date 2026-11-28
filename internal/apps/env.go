@@ -10,6 +10,7 @@ import (
 
 	"github.com/yundera/maison/internal/appenv"
 	"github.com/yundera/maison/internal/envinject"
+	"github.com/yundera/maison/internal/oidcprov"
 )
 
 // EnvEntry is one .env row as the editor sees it: the variable, plus who sets it
@@ -63,6 +64,25 @@ func (r *Registry) envPolicyFor(id string, keys []string) envPolicy {
 		}
 		for k := range ca.Secrets {
 			p.sources[k] = appenv.SourceSecret
+		}
+		// An app with a provisioned OIDC client: the issuer is Maison's, and in mode
+		// dcr so are the client id and secret, which a save must not change — the
+		// provider knows only the ones it issued. In mode manual the operator types
+		// the client id and secret here, so those stay editable (the secret masked).
+		if ca.OIDC != nil {
+			switch r.cfg.OIDCProvider().Mode {
+			case oidcprov.ModeDCR:
+				p.sources[oidcprov.VarIssuer] = appenv.SourceMaison
+				p.sources[oidcprov.VarDiscovery] = appenv.SourceMaison
+				p.sources[oidcprov.VarClientID] = appenv.SourceMaison
+				p.sources[oidcprov.VarClientSecret] = appenv.SourceSecret
+			case oidcprov.ModeManual:
+				p.sources[oidcprov.VarIssuer] = appenv.SourceMaison
+				p.sources[oidcprov.VarDiscovery] = appenv.SourceMaison
+				delete(p.sources, oidcprov.VarClientID)
+				delete(p.sources, oidcprov.VarClientSecret)
+				p.masked[oidcprov.VarClientSecret] = true
+			}
 		}
 		for _, c := range ca.Credentials {
 			if m := wholeVarRe.FindStringSubmatch(strings.TrimSpace(c.Password)); m != nil {

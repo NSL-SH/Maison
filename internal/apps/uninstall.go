@@ -12,6 +12,7 @@ import (
 
 	"github.com/yundera/maison/internal/composecmd"
 	"github.com/yundera/maison/internal/incident"
+	"github.com/yundera/maison/internal/oidcprov"
 )
 
 // ErrNotStoppable is returned when a stop targets an app whose compose declares
@@ -327,6 +328,9 @@ func (r *Registry) uninstallApp(ctx context.Context, id string, uo *UninstallOpt
 	if uo.SkipBackup {
 		return "", r.removeWithoutBackup(ctx, id, appDir, emit)
 	}
+	// Read now: an engine that consumes the folder renames it away before the
+	// commit point, after which the client is deleted.
+	oidcState := loadOIDCState(id, appDir)
 
 	// The engine that TAKES the folder goes last, and there may be at most one.
 	//
@@ -481,6 +485,7 @@ func (r *Registry) uninstallApp(ctx context.Context, id string, uo *UninstallOpt
 	// the operator cannot get rid of.
 	emit(UninstallEvent{Phase: PhaseRemove, Message: "Removing containers", Backup: 100, Archive: 100})
 	r.removeContainers(ctx, id, emit, 100)
+	deleteOIDCClient(ctx, id, oidcState)
 
 	// The engine took the folder, or it did not and this removes it. The local engine's
 	// commit is a rename, so there is nothing here; an engine that streamed a copy to a
@@ -572,10 +577,33 @@ func archiveHint(err error, engine string) error {
 func (r *Registry) removeWithoutBackup(ctx context.Context, id, appDir string, emit func(UninstallEvent)) error {
 	emit(UninstallEvent{Phase: PhaseRemove, Message: "Removing containers", Backup: 100, Archive: 100})
 	r.removeContainers(ctx, id, emit, 100)
+	deleteOIDCClient(ctx, id, loadOIDCState(id, appDir))
 	emit(UninstallEvent{Phase: PhaseRemove, Message: "Deleting app folder", Backup: 100, Archive: 100, Remove: 100})
 	if err := os.RemoveAll(appDir); err != nil {
 		return fmt.Errorf("delete app folder: %w", err)
 	}
 	emit(UninstallEvent{Phase: PhaseDone, Message: "Uninstalled", Backup: 100, Archive: 100, Remove: 100})
 	return nil
+}
+
+// loadOIDCState reads the app's OIDC registration (internal/oidcprov), nil when it
+// has none or it cannot be read — then there is nothing Maison can delete.
+func loadOIDCState(id, appDir string) *oidcprov.State {
+	st, err := oidcprov.LoadState(appDir)
+	if err != nil {
+		log.Printf("uninstall %s: oidc: %v", id, err)
+	}
+	return st
+}
+
+// deleteOIDCClient removes the app's client at the identity provider (RFC 7592),
+// best-effort: the uninstall has happened whatever the provider says, and a client
+// left behind can only be used with a secret that is going away with the app.
+func deleteOIDCClient(ctx context.Context, id string, st *oidcprov.State) {
+	if st == nil {
+		return
+	}
+	if err := oidcprov.Delete(ctx, st); err != nil {
+		log.Printf("uninstall %s: oidc: %v", id, err)
+	}
 }

@@ -35,6 +35,8 @@ export interface App {
    *  them before opening the app. Flags only: the values never travel in the list
    *  (it is cached in localStorage); showCredentials fetches them on demand. */
   has_credentials?: boolean
+  /** The app declares x-compose-app `oidc`: its settings have an SSO tab (appOIDC). */
+  has_oidc?: boolean
   credentials_pending?: boolean
   /** A required input (x-compose-app.inputs) has no value yet: the tile opens the
    *  setup form instead of an app that cannot work without it. */
@@ -508,6 +510,22 @@ export async function fetchInputs(id: string): Promise<InputState[]> {
 /** Saves the setup form and recreates the app. A secret sent blank keeps its value. */
 export async function saveInputs(id: string, values: Record<string, string>): Promise<void> {
   await api.put(`/api/apps/${encodeURIComponent(id)}/inputs`, { values })
+}
+
+/** An app's OpenID Connect client as Maison provisioned it (GET /api/apps/{id}/oidc).
+ *  mode is the deployment's managed `oidc` setting: dcr, manual or none. Nothing secret. */
+export interface AppOIDC {
+  mode: string
+  issuer?: string
+  client_id?: string
+  redirect_uris?: string[]
+  post_logout_redirect_uris?: string[]
+  backchannel_logout_uri?: string
+  problem?: string
+}
+
+export async function appOIDC(id: string): Promise<AppOIDC> {
+  return api.get<AppOIDC>(`/api/apps/${encodeURIComponent(id)}/oidc`)
 }
 
 export async function showCredentials(id: string): Promise<{ credentials: AppCredential[]; dismissed: boolean }> {

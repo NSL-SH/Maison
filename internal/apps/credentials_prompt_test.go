@@ -5,6 +5,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/yundera/maison/internal/oidcprov"
 	"github.com/yundera/maison/internal/xcomposeapp"
 )
 
@@ -51,8 +52,13 @@ func TestSSOConfigured(t *testing.T) {
 		"own provider":    {map[string]string{"OIDC_ISSUER_URL": "https://id.example.com"}, true},
 		"client id only":  {map[string]string{"OIDC_CLIENT_ID": "x"}, false},
 	} {
-		if got := ssoConfigured(tc.env); got != tc.want {
+		if got := ssoConfigured(tc.env, oidcprov.Provider{Mode: oidcprov.ModeNone}); got != tc.want {
 			t.Errorf("%s: ssoConfigured = %v, want %v", name, got, tc.want)
+		}
+	}
+	for _, mode := range []string{oidcprov.ModeDCR, oidcprov.ModeManual} {
+		if !ssoConfigured(nil, oidcprov.Provider{Mode: mode}) {
+			t.Errorf("managed oidc mode %s: ssoConfigured = false", mode)
 		}
 	}
 }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/yundera/maison/internal/composefile"
 	"github.com/yundera/maison/internal/envinject"
+	"github.com/yundera/maison/internal/oidcprov"
 	"github.com/yundera/maison/internal/xcomposeapp"
 )
 
@@ -149,9 +150,14 @@ func (r *Registry) SetCredentialsDismissed(id string, dismissed bool) error {
 // apps"). One set means the box has SSO.
 var ssoKeys = []string{"OIDC_REGISTRAR_URL", "OIDC_ISSUER_URL"}
 
-// ssoConfigured reports whether the deployment's app env offers single sign-on.
-// appenv.Load drops empty values, so a key written blank counts as unset.
-func ssoConfigured(env map[string]string) bool {
+// ssoConfigured reports whether the deployment offers single sign-on: through its
+// app env, for gated apps, or through the managed oidc setting, for apps with native
+// OIDC (internal/oidcprov). appenv.Load drops empty values, so a key written blank
+// counts as unset.
+func ssoConfigured(env map[string]string, oidc oidcprov.Provider) bool {
+	if oidc.Enabled() {
+		return true
+	}
 	for _, k := range ssoKeys {
 		if env[k] != "" {
 			return true

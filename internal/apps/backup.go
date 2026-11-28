@@ -17,6 +17,7 @@ import (
 
 	"github.com/yundera/maison/internal/envinject"
 	"github.com/yundera/maison/internal/exclude"
+	"github.com/yundera/maison/internal/oidcprov"
 )
 
 // ErrBackupSkipped is returned when a backup targets an app whose compose declares
@@ -1226,7 +1227,16 @@ func (r *Registry) RestoreForInstall(ctx context.Context, id, engine, name strin
 			return fmt.Errorf("fetch backup: %w", err)
 		}
 	}
-	return RestoreBackup(r.cfg.BackupsDir(), r.cfg.AppsDir(), id, name)
+	if err := RestoreBackup(r.cfg.BackupsDir(), r.cfg.AppsDir(), id, name); err != nil {
+		return err
+	}
+	// The uninstall that left this archive deleted the app's OIDC client at the
+	// identity provider, so the registration it carries names nothing: drop it and
+	// the first up registers anew (internal/oidcprov).
+	if err := os.Remove(filepath.Join(r.cfg.AppsDir(), id, oidcprov.StateFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Printf("restore %s: oidc: %v", id, err)
+	}
+	return nil
 }
 
 // restoreBySwap is the original restore: archive the live folder by renaming it —

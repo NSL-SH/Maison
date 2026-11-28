@@ -377,6 +377,21 @@ func (s *Server) handleRenderTips(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"tips": tips})
 }
 
+// handleAppOIDC describes the app's single sign-on client for the SSO panel:
+// issuer, client id and the URIs registered (or to register by hand). Nothing
+// secret, so a plain GET.
+func (s *Server) handleAppOIDC(w http.ResponseWriter, r *http.Request) {
+	if !s.requireApps(w) {
+		return
+	}
+	info, err := s.apps.OIDCInfo(chi.URLParam(r, "id"))
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, info)
+}
+
 // handleShowCredentials returns a managed app's declared x-compose-app
 // credentials, rendered against its .env, plus whether the operator dismissed
 // them. A POST with no-store for the reason handleShowSecret gives: a secret in

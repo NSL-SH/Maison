@@ -100,6 +100,9 @@ type App struct {
 	// served on demand by POST /api/apps/{id}/credentials/show.
 	HasCredentials     bool `json:"has_credentials,omitempty"`
 	CredentialsPending bool `json:"credentials_pending,omitempty"`
+	// HasOIDC says the app declares an x-compose-app `oidc` block: its settings
+	// get an SSO panel (GET /api/apps/{id}/oidc).
+	HasOIDC bool `json:"has_oidc,omitempty"`
 	// SetupPending says a required x-compose-app input has no value yet: the tile
 	// asks for it (PUT /api/apps/{id}/inputs) instead of opening an app that
 	// cannot work without it. See setup.go.
@@ -395,7 +398,7 @@ func (r *Registry) List(ctx context.Context) ([]App, error) {
 	var out []App
 	// Read once per listing: whether the box has single sign-on decides which
 	// credentials are shown on a tile's first click (see promptsCredentials).
-	sso := ssoConfigured(appenv.Load(r.cfg))
+	sso := ssoConfigured(appenv.Load(r.cfg), r.cfg.OIDCProvider())
 
 	// Managed apps first — existence comes from the folder, so these always produce
 	// a tile even when Docker is unreachable. Docker state decorates them when known.
@@ -667,6 +670,7 @@ func buildApp(name string, ca *xcomposeapp.App, domain string, managed bool, sta
 		app.Parent = strings.TrimSpace(ca.Parent)
 		// Managed only: the credentials endpoint renders from the app's own folder.
 		app.HasCredentials = managed && declaresCredentials(ca)
+		app.HasOIDC = managed && ca.OIDC != nil
 		app.HasTips = managed && strings.TrimSpace(ca.Tips.Value()) != ""
 		app.HasInputs = managed && len(ca.Inputs) > 0
 	}

@@ -552,6 +552,7 @@ func New(cfg config.Config, uiFS fs.FS) http.Handler {
 		r.Put("/apps/{id}/inputs", s.handlePutInputs)
 		r.Put("/apps/{id}/webui", s.handlePutWebUI)
 		r.Get("/apps/{id}/tips", s.handleRenderTips)
+		r.Get("/apps/{id}/oidc", s.handleAppOIDC)
 		r.Put("/apps/{id}/tips", s.handlePutTips)
 		r.Post("/apps/{id}/credentials/show", s.handleShowCredentials)
 		r.Put("/apps/{id}/credentials/dismissed", s.handlePutCredentialsDismissed)

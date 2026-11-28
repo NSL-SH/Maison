@@ -32,6 +32,7 @@
   import TipsView from './TipsView.svelte'
   import BackupsTab from './BackupsTab.svelte'
   import SecurityTab from './SecurityTab.svelte'
+  import SsoTab from './SsoTab.svelte'
   import AppStatsHistory from './AppStatsHistory.svelte'
 
   let {
@@ -52,25 +53,30 @@
   // the override) and Backups — which is a managed-only page because it archives
   // and restores the app *folder*, and an unmanaged stack has none. Every app
   // gets logs + stats.
-  type Tab = 'tips' | 'config' | 'update' | 'backups' | 'security' | 'logs' | 'stats'
-  const MANAGED_TABS: Tab[] = ['tips', 'config', 'update', 'backups', 'security', 'logs', 'stats']
+  type Tab = 'tips' | 'config' | 'update' | 'backups' | 'security' | 'sso' | 'logs' | 'stats'
+  const MANAGED_TABS: Tab[] = ['tips', 'config', 'update', 'backups', 'security', 'sso', 'logs', 'stats']
   const UNMANAGED_TABS: Tab[] = ['logs', 'stats']
   // An app that declares `lifecycle.updatable: false` is updated by something else
   // (its platform installer); the backend refuses its update routes, so no tab.
   // Security changes the app's declared credentials, so an app without any has none.
   const updatable = $derived($apps.find((a) => a.id === id)?.updatable !== false)
   const hasCredentials = $derived(!!$apps.find((a) => a.id === id)?.has_credentials)
-  const tabsFor = (isManaged: boolean, isUpdatable: boolean, hasCreds: boolean): Tab[] =>
+  // SSO shows the OIDC client of an app that declares x-compose-app `oidc`.
+  const hasOIDC = $derived(!!$apps.find((a) => a.id === id)?.has_oidc)
+  const tabsFor = (isManaged: boolean, isUpdatable: boolean, hasCreds: boolean, hasSSO: boolean): Tab[] =>
     !isManaged
       ? UNMANAGED_TABS
-      : MANAGED_TABS.filter((t) => (t !== 'update' || isUpdatable) && (t !== 'security' || hasCreds))
-  const tabs = $derived<Tab[]>(tabsFor(managed, updatable, hasCredentials))
+      : MANAGED_TABS.filter(
+          (t) => (t !== 'update' || isUpdatable) && (t !== 'security' || hasCreds) && (t !== 'sso' || hasSSO),
+        )
+  const tabs = $derived<Tab[]>(tabsFor(managed, updatable, hasCredentials, hasOIDC))
   const tabLabel: Record<Tab, string> = {
     tips: 'Tips',
     config: 'Config',
     update: 'Update',
     backups: 'Backups',
     security: 'Security',
+    sso: 'SSO',
     logs: 'Logs',
     stats: 'Stats',
   }
@@ -94,7 +100,7 @@
   function firstTab(): Tab {
     const wanted = (initialTab && LEGACY[initialTab] ? 'config' : initialTab) as Tab | undefined
     const app = $apps.find((a) => a.id === id)
-    const available = tabsFor(managed, app?.updatable !== false, !!app?.has_credentials)
+    const available = tabsFor(managed, app?.updatable !== false, !!app?.has_credentials, !!app?.has_oidc)
     if (wanted && available.includes(wanted)) return wanted
     return managed ? 'tips' : 'logs'
   }
@@ -856,6 +862,8 @@
         <BackupsTab {id} />
       {:else if tab === 'security'}
         <SecurityTab {id} {name} />
+      {:else if tab === 'sso'}
+        <SsoTab {id} {name} />
       {:else if tab === 'logs'}
         {@render servicePicker()}
         {#if !servicesLoaded}

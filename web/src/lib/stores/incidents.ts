@@ -144,6 +144,7 @@ export const KNOWN_KINDS = [
   'app.uninstall',
   'app.update',
   'app.stackup',
+  'app.oidc',
   'store.source',
   'host.cpu',
   'host.memory',
