@@ -119,6 +119,9 @@ type Settings struct {
 	// managed.go), never by a user edit. Nil is the normal state of a standalone box.
 	Feedback   *Feedback   `json:"feedback,omitempty"`
 	Onboarding *Onboarding `json:"onboarding,omitempty"`
+	// OIDC is the deployment's single sign-on for apps with native OpenID Connect
+	// (managed.go, internal/oidcprov). The deployment's, like Feedback.
+	OIDC *OIDC `json:"oidc,omitempty"`
 
 	// Managed names the settings the deployment owns, and who that is, by setting
 	// name. It is the API's view of ownership: on disk the flag sits inside each
@@ -410,6 +413,9 @@ func merge(base, in Settings) Settings {
 	}
 	if in.Onboarding != nil {
 		base.Onboarding = in.Onboarding
+	}
+	if in.OIDC != nil {
+		base.OIDC = in.OIDC
 	}
 	return base
 }

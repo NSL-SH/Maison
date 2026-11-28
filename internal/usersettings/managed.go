@@ -40,7 +40,7 @@ import (
 // Settings.Managed, so nothing that reads a setting's value had to change.
 
 // ManagedNames are the settings a deployment may own, in a stable order.
-var ManagedNames = []string{"capabilities", "feedback", "onboarding", "routing", "smtp"}
+var ManagedNames = []string{"capabilities", "feedback", "oidc", "onboarding", "routing", "smtp"}
 
 // ErrUnknownSetting is a name that is not in ManagedNames.
 var ErrUnknownSetting = errors.New("unknown setting")
@@ -68,6 +68,83 @@ type Feedback struct {
 type Onboarding struct {
 	CheckURL string `json:"check_url"`
 	Token    string `json:"token,omitempty"`
+}
+
+// OIDC is how the deployment gives apps with native OpenID Connect a client of their
+// own (internal/oidcprov, docs/config.md). Never user-editable: it names the
+// deployment's identity provider and the token that registers clients with it.
+//
+// It is provider-neutral. Mode dcr registers through RFC 7591 at
+// RegistrationEndpoint, with Token as the initial access token, and updates and
+// deletes through RFC 7592; any provider that speaks it fits (Keycloak, Zitadel, a
+// front like mesh-auth's for Dex). Mode manual writes only the issuer and leaves the
+// client id and secret to the operator, for a provider without RFC 7591. Mode none,
+// or no setting at all, is the feature off.
+type OIDC struct {
+	Mode                 string `json:"mode"`
+	RegistrationEndpoint string `json:"registration_endpoint,omitempty"`
+	Issuer               string `json:"issuer,omitempty"`
+	// Token is the RFC 7591 initial access token, normally a secret reference.
+	Token string `json:"token,omitempty"`
+	// Backchannel is where the provider reaches an app's back-channel logout path:
+	// internal (http://<container>/<path>, the provider shares a network with the
+	// apps), public (https://<APP_URL host>/<path>), or off (none registered).
+	// Empty means off.
+	Backchannel string `json:"backchannel,omitempty"`
+}
+
+// OIDC modes and back-channel choices. Wire format: the deployment sends them.
+const (
+	OIDCModeNone   = "none"
+	OIDCModeDCR    = "dcr"
+	OIDCModeManual = "manual"
+
+	OIDCBackchannelInternal = "internal"
+	OIDCBackchannelPublic   = "public"
+	OIDCBackchannelOff      = "off"
+)
+
+// Provisions reports whether the setting has Maison give apps an OIDC client.
+func (o *OIDC) Provisions() bool {
+	return o != nil && (o.Mode == OIDCModeDCR || o.Mode == OIDCModeManual)
+}
+
+// normalizeOIDC validates a managed oidc value and fills its defaults.
+func normalizeOIDC(v OIDC) (OIDC, error) {
+	v.Mode = strings.ToLower(strings.TrimSpace(v.Mode))
+	v.RegistrationEndpoint = strings.TrimSpace(v.RegistrationEndpoint)
+	v.Issuer = strings.TrimRight(strings.TrimSpace(v.Issuer), "/")
+	v.Backchannel = strings.ToLower(strings.TrimSpace(v.Backchannel))
+	if v.Mode == "" {
+		v.Mode = OIDCModeNone
+	}
+	if v.Backchannel == "" {
+		v.Backchannel = OIDCBackchannelOff
+	}
+	switch v.Backchannel {
+	case OIDCBackchannelInternal, OIDCBackchannelPublic, OIDCBackchannelOff:
+	default:
+		return v, fmt.Errorf("oidc: backchannel %q is not one of internal, public, off", v.Backchannel)
+	}
+	switch v.Mode {
+	case OIDCModeNone:
+		return OIDC{Mode: OIDCModeNone}, nil
+	case OIDCModeDCR:
+		if err := httpURL(v.RegistrationEndpoint); err != nil {
+			return v, fmt.Errorf("oidc: registration_endpoint %w", err)
+		}
+		if v.Token == "" {
+			return v, errors.New("oidc: token is required in mode dcr")
+		}
+	case OIDCModeManual:
+		v.RegistrationEndpoint, v.Token = "", ""
+	default:
+		return v, fmt.Errorf("oidc: mode %q is not one of dcr, manual, none", v.Mode)
+	}
+	if err := httpURL(v.Issuer); err != nil {
+		return v, fmt.Errorf("oidc: issuer %w", err)
+	}
+	return v, nil
 }
 
 // IsManaged reports whether setting name is owned by the deployment, and by whom.
@@ -191,6 +268,16 @@ func decodeManaged(name string, raw json.RawMessage) (func(*Settings), error) {
 			return nil, errors.New("feedback: token is required")
 		}
 		return func(st *Settings) { st.Feedback = &v }, nil
+	case "oidc":
+		var v OIDC
+		if err := strictDecode(raw, &v); err != nil {
+			return nil, err
+		}
+		v, err := normalizeOIDC(v)
+		if err != nil {
+			return nil, err
+		}
+		return func(st *Settings) { st.OIDC = &v }, nil
 	case "onboarding":
 		var v Onboarding
 		if err := strictDecode(raw, &v); err != nil {
@@ -220,6 +307,10 @@ func (s Settings) secretRefs(name string) []string {
 	case "onboarding":
 		if s.Onboarding != nil {
 			vals = append(vals, s.Onboarding.Token)
+		}
+	case "oidc":
+		if s.OIDC != nil {
+			vals = append(vals, s.OIDC.Token)
 		}
 	}
 	var refs []string
@@ -252,6 +343,8 @@ func clearField(st *Settings, name string) {
 		st.Feedback = nil
 	case "onboarding":
 		st.Onboarding = nil
+	case "oidc":
+		st.OIDC = nil
 	case "capabilities":
 		st.Capabilities = nil
 	}
@@ -400,6 +493,8 @@ func setRaw(st *Settings, name string, raw json.RawMessage) error {
 		return json.Unmarshal(raw, &st.Feedback)
 	case "onboarding":
 		return json.Unmarshal(raw, &st.Onboarding)
+	case "oidc":
+		return json.Unmarshal(raw, &st.OIDC)
 	case "capabilities":
 		return json.Unmarshal(raw, &st.Capabilities)
 	}
@@ -412,7 +507,7 @@ func encodeFile(st Settings) ([]byte, error) {
 	owners := st.Managed
 	flat := st
 	flat.Managed = nil
-	flat.SMTP, flat.Routing, flat.Feedback, flat.Onboarding, flat.Capabilities = nil, nil, nil, nil, nil
+	flat.SMTP, flat.Routing, flat.Feedback, flat.Onboarding, flat.OIDC, flat.Capabilities = nil, nil, nil, nil, nil, nil
 	b, err := json.Marshal(flat)
 	if err != nil {
 		return nil, err
@@ -433,6 +528,9 @@ func encodeFile(st Settings) ([]byte, error) {
 	}
 	if st.Onboarding != nil {
 		values["onboarding"] = st.Onboarding
+	}
+	if st.OIDC != nil {
+		values["oidc"] = st.OIDC
 	}
 	if st.Capabilities != nil {
 		values["capabilities"] = st.Capabilities

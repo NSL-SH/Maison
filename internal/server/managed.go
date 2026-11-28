@@ -5,6 +5,7 @@ import (
 
 	"github.com/yundera/maison/internal/feedback"
 	"github.com/yundera/maison/internal/notify"
+	"github.com/yundera/maison/internal/oidcprov"
 	"github.com/yundera/maison/internal/onboarding"
 	"github.com/yundera/maison/internal/secrets"
 	"github.com/yundera/maison/internal/usersettings"
@@ -101,6 +102,30 @@ func (s *Server) onboardingCheck() onboarding.Check {
 	return onboarding.Check{URL: ob.CheckURL, Token: token}
 }
 
+// oidcProvider resolves the managed oidc setting into what internal/oidcprov uses.
+// No setting, mode none, or a token that does not resolve is the feature off: an
+// app then keeps the variables it already has, and none is registered.
+func oidcProvider(o *usersettings.OIDC, sec *secrets.Store) oidcprov.Provider {
+	if !o.Provisions() {
+		return oidcprov.Provider{Mode: oidcprov.ModeNone}
+	}
+	p := oidcprov.Provider{
+		Mode:                 o.Mode,
+		RegistrationEndpoint: o.RegistrationEndpoint,
+		Issuer:               o.Issuer,
+		Backchannel:          o.Backchannel,
+	}
+	if o.Mode == usersettings.OIDCModeDCR {
+		token, err := sec.Resolve(o.Token)
+		if err != nil || token == "" {
+			log.Printf("oidc: the registration token does not resolve: %v", err)
+			return oidcprov.Provider{Mode: oidcprov.ModeNone}
+		}
+		p.Token = token
+	}
+	return p
+}
+
 // publicSettings is the settings document as the API returns it: no secret value,
 // ever. A reference is returned as is (it is its own mask); a literal a box still
 // carries is replaced by maskedLiteral.
@@ -120,6 +145,11 @@ func publicSettings(st usersettings.Settings) usersettings.Settings {
 		c.Token = maskSecret(c.Token)
 		st.Onboarding = &c
 	}
+	if st.OIDC != nil {
+		c := *st.OIDC
+		c.Token = maskSecret(c.Token)
+		st.OIDC = &c
+	}
 	return st
 }
 
@@ -135,7 +165,7 @@ func maskSecret(v string) string {
 
 // prepareUserEdit turns a settings edit from the dashboard into what is stored.
 //
-// The deployment-only settings are dropped: feedback and onboarding are never the
+// The deployment-only settings are dropped: feedback, onboarding and oidc are never the
 // user's to set, managed or not. A typed SMTP password goes to the secret store
 // and is replaced by its reference; an echoed reference or mask keeps the password
 // already stored; an emptied one deletes it. Managed fields are left for the store
@@ -144,7 +174,7 @@ func (s *Server) prepareUserEdit(in *usersettings.Settings) error {
 	// Routing has its own endpoint, which recreates every app, and capabilities
 	// has its own, which validates; SeenHost is Maison's own record. None rides the
 	// generic PUT.
-	in.Feedback, in.Onboarding, in.Managed, in.Routing, in.SeenHost, in.Capabilities = nil, nil, nil, nil, "", nil
+	in.Feedback, in.Onboarding, in.OIDC, in.Managed, in.Routing, in.SeenHost, in.Capabilities = nil, nil, nil, nil, nil, "", nil
 	cur := s.settings.Get()
 	if in.SMTP == nil {
 		return nil

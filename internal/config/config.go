@@ -12,6 +12,7 @@ import (
 	"github.com/yundera/maison/internal/feedback"
 	"github.com/yundera/maison/internal/incident"
 	"github.com/yundera/maison/internal/notify"
+	"github.com/yundera/maison/internal/oidcprov"
 	"github.com/yundera/maison/internal/routing"
 )
 
@@ -81,6 +82,14 @@ type Config struct {
 	// then get only the variables Maison computes for itself.
 	AppEnv func() map[string]string
 
+	// OIDC returns the deployment's identity provider for apps with native OpenID
+	// Connect — the managed `oidc` setting, its token resolved from the secret
+	// store (internal/oidcprov). A function for the reason Routing is one: the
+	// deployment sets and releases it while Maison runs.
+	//
+	// nil means unwired, and no app is ever given a client.
+	OIDC func() oidcprov.Provider
+
 	// Report raises an entry in the box's incident register (internal/incident).
 	//
 	// A closure on Config, like Routing and AppEnv above, and for a related reason:
@@ -137,6 +146,14 @@ func (c Config) ResolveIncident(id string) {
 	if c.Resolve != nil {
 		c.Resolve(id)
 	}
+}
+
+// OIDCProvider is OIDC, tolerating a Config that never wired it: the feature off.
+func (c Config) OIDCProvider() oidcprov.Provider {
+	if c.OIDC == nil {
+		return oidcprov.Provider{Mode: oidcprov.ModeNone}
+	}
+	return c.OIDC()
 }
 
 // appEnv is AppEnv, tolerating a Config that never wired it.

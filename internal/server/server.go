@@ -33,6 +33,7 @@ import (
 	"github.com/yundera/maison/internal/installer"
 	"github.com/yundera/maison/internal/live"
 	"github.com/yundera/maison/internal/metrics"
+	"github.com/yundera/maison/internal/oidcprov"
 	"github.com/yundera/maison/internal/routing"
 	"github.com/yundera/maison/internal/secrets"
 	"github.com/yundera/maison/internal/system"
@@ -130,6 +131,10 @@ func New(cfg config.Config, uiFS fs.FS) http.Handler {
 		}
 		return routing.Effective(st.Routing, env, st.SeenHost)
 	}
+	// The deployment's identity provider, read live for the same reason, with its
+	// registration token resolved on each read (managed.go, internal/oidcprov).
+	secretStore := secrets.New(filepath.Join(cfg.StateDir(), secrets.FileName))
+	cfg.OIDC = func() oidcprov.Provider { return oidcProvider(settings.Get().OIDC, secretStore) }
 	// Reporting reaches internal/stackup — package-level functions with no receiver —
 	// the same way the two accessors above reach it: through the Config every one of
 	// them already takes.
@@ -148,7 +153,7 @@ func New(cfg config.Config, uiFS fs.FS) http.Handler {
 		hub:       live.NewHub(collector),
 		settings:  settings,
 		incidents: incidents,
-		secrets:   secrets.New(filepath.Join(cfg.StateDir(), secrets.FileName)),
+		secrets:   secretStore,
 	}
 	s.hub.ResourcesSnapshot = s.resourcesSnapshot
 	// The same transport the backup alerts use, resolved on every send rather than
