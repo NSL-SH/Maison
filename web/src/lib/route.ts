@@ -37,6 +37,7 @@ export const SETTINGS_SECTIONS = [
   'backups',
   'resources',
   'notifications',
+  'sso',
   'device',
 ] as const
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number]

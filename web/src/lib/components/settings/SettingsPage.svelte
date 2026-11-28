@@ -23,6 +23,7 @@
   import ResourcesSection from './ResourcesSection.svelte'
   import NotificationsSection from './NotificationsSection.svelte'
   import DeviceSection from './DeviceSection.svelte'
+  import SsoSection from './SsoSection.svelte'
   import { subscribeUpdates, updateCount } from '../../stores/updates'
 
   // The rail's badge follows the update report for as long as the page is open. The
@@ -65,6 +66,11 @@
     notifications: {
       label: 'notifications',
       icon: 'M9 17a3 3 0 0 0 6 0M12 6v1M8 17V12a4 4 0 0 1 8 0v5',
+    },
+    // A key: single sign-on for apps with native OpenID Connect.
+    sso: {
+      label: 'sso',
+      icon: 'M10 12a2.5 2.5 0 1 0-5 0a2.5 2.5 0 0 0 5 0M10 12h9M16 12v3M19 12v2',
     },
     // A phone with a download arrow: this section is about THIS browser, not the
     // box every other section configures.
@@ -124,6 +130,8 @@
         <ResourcesSection />
       {:else if current === 'notifications'}
         <NotificationsSection />
+      {:else if current === 'sso'}
+        <SsoSection />
       {:else if current === 'device'}
         <DeviceSection />
       {/if}

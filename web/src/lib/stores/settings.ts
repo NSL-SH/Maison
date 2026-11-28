@@ -189,3 +189,93 @@ export const loadAppEnv = () => api.get<AppEnvFile>('/api/settings/appenv')
  * ensured into each app's own .env on its next start. The editor says so.
  */
 export const saveAppEnv = (text: string) => api.put<AppEnvFile>('/api/settings/appenv', { text })
+
+// ── Single sign-on (Settings › SSO) ─────────────────────────────────────────────
+// The box's oidc setting, a live check of its identity provider, and every app that
+// declares x-compose-app `oidc` with the owner's levers on its client. See
+// internal/server/oidc.go.
+
+export type OIDCMode = 'dcr' | 'manual' | 'none'
+
+export interface OIDCIncident {
+  id: string
+  title: string
+  detail: string
+  since: string
+}
+
+export interface OIDCAppRow {
+  id: string
+  name: string
+  client_id?: string
+  /** How many redirect URIs the app's metadata has. */
+  redirect_uris: number
+  /** Maison holds a registration for it. */
+  registered: boolean
+  last_sync?: string
+  has_secret: boolean
+  /** Why there is nothing to register (no address, no callback). */
+  problem?: string
+  incident?: OIDCIncident
+}
+
+export interface OIDCView {
+  mode: OIDCMode
+  /** What apps get right now: none when a dcr token does not resolve. */
+  effective_mode: OIDCMode
+  managed_by?: string
+  issuer?: string
+  discovery_url?: string
+  registration_endpoint?: string
+  backchannel?: string
+  /** A registration token is configured. The token itself never travels. */
+  token_set: boolean
+  account_url?: string
+  apps: OIDCAppRow[]
+}
+
+export interface OIDCProbe {
+  url: string
+  ok: boolean
+  status?: number
+  detail?: string
+}
+
+export interface OIDCCheck {
+  discovery?: OIDCProbe
+  registration?: OIDCProbe
+}
+
+export interface OIDCSettingEdit {
+  mode: OIDCMode
+  registration_endpoint: string
+  issuer: string
+  /** Plain token; empty keeps the stored one. */
+  token: string
+  backchannel: string
+  account_url: string
+}
+
+export type OIDCAction = 'resync' | 'rotate' | 'remove'
+
+export interface OIDCOutcome {
+  action: string
+  client_id?: string
+  new_client?: boolean
+  secret_changed?: boolean
+  restarted?: boolean
+  redirect_uris?: string[]
+}
+
+export interface OIDCActionResult {
+  outcome: OIDCOutcome
+  view: OIDCView
+}
+
+export const loadOIDC = () => api.get<OIDCView>('/api/settings/oidc')
+export const checkOIDC = () => api.get<OIDCCheck>('/api/settings/oidc/check')
+export const saveOIDC = (s: OIDCSettingEdit) => api.put<OIDCView>('/api/settings/oidc', s)
+export const oidcAppAction = (id: string, action: OIDCAction) =>
+  api.post<OIDCActionResult>(`/api/settings/oidc/apps/${encodeURIComponent(id)}/${action}`)
+export const saveOIDCManual = (id: string, client_id: string, client_secret: string) =>
+  api.put<OIDCActionResult>(`/api/settings/oidc/apps/${encodeURIComponent(id)}/manual`, { client_id, client_secret })
