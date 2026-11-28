@@ -8,7 +8,7 @@ it. Companions: [`app-env.md`](./app-env.md) (what apps receive), [`feedback.md`
 
 - **The environment is plumbing only**: what Maison needs before it can read a file
   (`HTTP_ADDR`, `DATA_ROOT`, `DATA_HOST_PATH`, `STATE_DIR`, `PUID`/`PGID`, `TZ`,
-  `HOST_PROC`, `ADMIN_SOCKET`).
+  `HOST_PROC`, `ADMIN_SOCKET`, `IDENTITY_ASSERTION_SECRET`/`_AUDIENCE`).
 - **Every behavioural setting lives in `settings.json`**, and has exactly one home:
   never one value in the environment and another in the file.
 - **Some settings can be managed by the deployment.** A managed setting is read-only in
@@ -183,9 +183,10 @@ A changed setting reaches each app on its next up (start, restart, update).
 
 The deployment manages settings through a unix socket inside the container
 (`ADMIN_SOCKET`, default `/run/maison/admin.sock`, mode 0600), never over HTTP. The HTTP
-API has no authentication of its own and every app on the shared network can reach it,
-so it must not be able to change who owns a setting or write a secret. The socket is
-neither on the network nor on the `/DATA` mount.
+API is answered to whoever the gate in front lets in (and, without the gate's assertion
+key, to every app on the shared network), so it must not be able to change who owns a
+setting or write a secret. The socket is neither on the network nor on the `/DATA`
+mount, and it never asks for the gate's assertion.
 
 Its boundary is "can run code in this container". App scripts also run in this container,
 but they already have the Docker socket, which means root on the host, so the socket
@@ -227,17 +228,48 @@ which the old `SMTP_*`/`FEEDBACK_*` variables never did: an older image ignored 
 Owner names are letters, digits and `-`, starting with a letter, and are shown to the
 user ("Managed by Yundera").
 
+## The gate's identity assertion
+
+Maison authenticates no one: the gate in front of it is the boundary. But a gate is
+not the only thing that can reach Maison's port when Maison shares a network with the
+apps it installs. On a Yundera box every app is on `pcs`, beside `maison-app:8080`. A
+forward-auth header such as `Remote-User` is something any of them can send, and so
+is a dashboard `Host`.
+
+`IDENTITY_ASSERTION_SECRET` closes that. It is the key an AppShield gate signs its
+`X-AppShield-Assertion` with (AppShield's variable of the same name). When it is set,
+every `/api` request and the `/ws` upgrade on a dashboard host need a valid assertion,
+and anything else gets a 401. A valid assertion is HS256 under that key, `iss`
+`appshield`, `aud` equal to `IDENTITY_ASSERTION_AUDIENCE` (default `maison`, the
+gate's `APP_NAME`, which is its hostname), unexpired, with a `method`. The gate mints
+a fresh one on every request it lets through, with a 60-second lifetime.
+
+These do not ask for it:
+
+- `/ping`, the SPA's files and the PWA surface. They carry no state, and the gate
+  passes the manifest and icons without a session anyway.
+- The launch page, its probe and its start button on a stopped app's own host (the
+  launch gate). The visitor there has not reached the dashboard. This is what a
+  stopped app shows before any login.
+- The `maison` CLI, which is on the admin socket and not HTTP.
+
+When the key is unset, Maison trusts the network. That covers a standalone install
+behind your own proxy, and a deployment that does not hand Maison the key yet. Maison
+says which mode it is in when it boots.
+
 ## The `X-Maison-Auth` response header
 
-Maison authenticates no one: the proxy in front of it is the boundary. When a dashboard
-request arrives with that proxy's forward-auth identity (`Remote-User` or
-`X-Forwarded-User`, as AppShield, Authelia, oauth2-proxy and Authentik send it), the
-response carries `X-Maison-Auth: 1`. It names no user and changes nothing in Maison; it
+When a dashboard request arrives with the gate's identity, the response carries
+`X-Maison-Auth: 1`. With `IDENTITY_ASSERTION_SECRET` set, that identity is a valid
+assertion and nothing else. Without the key, it is the proxy's forward-auth header
+(`Remote-User` or `X-Forwarded-User`, as AppShield, Authelia, oauth2-proxy and
+Authentik send it). It names no user and changes nothing in Maison; it
 lets whatever sits in front tell signed-in traffic apart, for instance a log reader that
 keeps an intrusion detector from banning the user's own address.
 
-It is only as trustworthy as the proxy: a deployment that lets a client reach Maison
-without it (which Maison never supports) lets the client claim an identity too. App
+Without the key it is only as trustworthy as the proxy. A deployment that lets a client
+reach Maison without the proxy (which Maison never supports) lets the client claim an
+identity too. App
 hosts that Maison answers for while the app is down (the launch gate) never get it.
 
 ## Transition

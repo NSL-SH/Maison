@@ -29,6 +29,7 @@ import (
 	"github.com/yundera/maison/internal/config"
 	"github.com/yundera/maison/internal/dockerx"
 	"github.com/yundera/maison/internal/feedback"
+	"github.com/yundera/maison/internal/gateauth"
 	"github.com/yundera/maison/internal/incident"
 	"github.com/yundera/maison/internal/installer"
 	"github.com/yundera/maison/internal/live"
@@ -110,6 +111,11 @@ type Server struct {
 	feedbackMu   sync.Mutex
 	feedbackSink feedback.Sink
 	feedbackC    *feedback.Client
+
+	// gateAuth checks the identity assertion of the gate in front of Maison
+	// (requireGate). Without a key it is off, and the API is open to whatever can
+	// reach the port, as it was before the key existed.
+	gateAuth gateauth.Verifier
 }
 
 // New builds the root HTTP handler. A nil-Docker environment still serves the
@@ -154,6 +160,12 @@ func New(cfg config.Config, uiFS fs.FS) http.Handler {
 		settings:  settings,
 		incidents: incidents,
 		secrets:   secretStore,
+		gateAuth:  gateauth.Verifier{Secret: []byte(cfg.AssertionSecret), Audience: cfg.AssertionAudience},
+	}
+	if s.gateAuth.Enabled() {
+		log.Printf("gate: /api and /ws require an X-AppShield-Assertion for audience %q", cfg.AssertionAudience)
+	} else {
+		log.Printf("gate: IDENTITY_ASSERTION_SECRET not set — the API trusts every client that can reach it")
 	}
 	s.hub.ResourcesSnapshot = s.resourcesSnapshot
 	// The same transport the backup alerts use, resolved on every send rather than
@@ -519,9 +531,12 @@ func New(cfg config.Config, uiFS fs.FS) http.Handler {
 	r.Use(middleware.Recoverer)
 
 	r.Get("/ping", s.handlePing)
-	r.Get("/ws", s.hub.ServeWS)
+	// The live channel streams the same state the API reads, so it sits behind the
+	// same check. /ping does not: a liveness probe, no data.
+	r.With(s.requireGate).Get("/ws", s.hub.ServeWS)
 
 	r.Route("/api", func(r chi.Router) {
+		r.Use(s.requireGate)
 		r.Get("/system/stats", s.handleSystemStats)
 		r.Get("/system/appstats", s.handleAppStatsSummary)
 		r.Get("/system/resources", s.handleResources)
@@ -717,8 +732,13 @@ func (s *Server) rootHandler(dashboard http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(brand.Header, "1")
 		if s.apps == nil || s.isDashboardHost(r.Host) {
-			s.seeHost(r.Host)
-			if authedRequest(r) {
+			authed := s.authedRequest(r)
+			// The address the box is opened at is the owner's to state, not that of a
+			// container on the network that requireGate is about to refuse.
+			if authed || !s.gateAuth.Enabled() {
+				s.seeHost(r.Host)
+			}
+			if authed {
 				w.Header().Set(brand.AuthHeader, "1")
 			}
 			dashboard.ServeHTTP(w, r)
@@ -729,14 +749,48 @@ func (s *Server) rootHandler(dashboard http.Handler) http.Handler {
 }
 
 // authedRequest reports whether r carries a user identity set by the
-// authenticating proxy in front of Maison: the forward-auth headers AppShield,
-// Authelia, oauth2-proxy and Authentik all send upstream.
+// authenticating proxy in front of Maison. With the gate's assertion key that is a
+// valid assertion and nothing else. Without one it is the forward-auth headers
+// AppShield, Authelia, oauth2-proxy and Authentik all send upstream.
 //
 // Maison authenticates no one itself (the proxy is its boundary), so this only
 // reflects what that proxy vouched for. rootHandler reads it on the dashboard
 // hosts alone: the launch gate stands in for app hosts, which reach Maison
 // without that proxy, where a client could supply the header itself.
-func authedRequest(r *http.Request) bool {
+func (s *Server) authedRequest(r *http.Request) bool {
+	if s.gateAuth.Enabled() {
+		_, err := s.gateAuth.Identify(r)
+		return err == nil
+	}
+	return headerIdentity(r)
+}
+
+// requireGate answers 401 to a request without a valid assertion from the gate,
+// while the gate's key is configured. Without one it passes everything, which is
+// what keeps a standalone install and a deployment that does not yet hand Maison
+// the key working.
+//
+// It guards the dashboard router's /api and /ws. What it does not cover, and why:
+//   - the launch gate (app hosts, gate.go) is a separate router that serves only the
+//     launch page, its probe, its start button and the app's icon — what a visitor
+//     to a stopped app is shown before any login;
+//   - the admin socket the `maison` CLI uses is not on the network at all;
+//   - the SPA's files and the PWA surface carry no state.
+func (s *Server) requireGate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.gateAuth.Enabled() {
+			if _, err := s.gateAuth.Identify(r); err != nil {
+				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthenticated: sign in through the dashboard's address"})
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// headerIdentity reports whether r carries a forward-auth identity header. It
+// proves nothing on a shared network, which is why it is only the fallback.
+func headerIdentity(r *http.Request) bool {
 	for _, h := range []string{"Remote-User", "X-Forwarded-User"} {
 		if strings.TrimSpace(r.Header.Get(h)) != "" {
 			return true

@@ -125,6 +125,19 @@ type Config struct {
 	// feature then does not exist, rather than showing a form nothing will read. See
 	// internal/feedback and docs/feedback.md.
 	Feedback feedback.Sink
+
+	// AssertionSecret is the HS256 key the authenticating gate in front of Maison
+	// (AppShield's IDENTITY_ASSERTION_SECRET) signs its X-AppShield-Assertion with.
+	// Set, every /api request and the /ws upgrade on a dashboard host must carry a
+	// valid assertion for AssertionAudience, or is answered 401: the gate is then
+	// the only way in, even for a container on the same network. Empty is the
+	// standalone install and a deployment that predates the key: Maison trusts the
+	// network, as it always has. See internal/gateauth and docs/config.md.
+	AssertionSecret string
+	// AssertionAudience is the `aud` the gate stamps on its assertions: AppShield's
+	// APP_NAME, which defaults to its hostname. IDENTITY_ASSERTION_AUDIENCE,
+	// default "maison".
+	AssertionAudience string
 }
 
 // ReportIncident is Report, tolerating a Config that never wired it.
@@ -188,6 +201,9 @@ func FromEnv() Config {
 			"https://github.com/Yundera/AppStore/archive/refs/heads/main.zip")),
 		SMTP:     smtpFromEnv(),
 		Feedback: feedbackFromEnv(),
+
+		AssertionSecret:   strings.TrimSpace(os.Getenv("IDENTITY_ASSERTION_SECRET")),
+		AssertionAudience: envOr("IDENTITY_ASSERTION_AUDIENCE", brand.Slug),
 	}
 	return c
 }
