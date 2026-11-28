@@ -37,6 +37,7 @@ Both Maison-owned files are written atomically (temp file + rename).
 | `feedback` | `{url, token}` | `token` should be a secret reference. Never user-editable. |
 | `capabilities` | `{"public-ip": "yes", …}` | What the box offers apps, overriding detection: capability name (`public-ip`, `gpu-nvidia`, `gpu-dri`) → `auto` \| `yes` \| `no`; absent is `auto`. The store hides apps that require a capability the box effectively lacks. See [Capabilities](#capabilities). |
 | `onboarding` | `{check_url, token}` | While set, every browser navigation asks `check_url` whether setup is owed, and is redirected to the deployment's setup page when it is. `token` is optional and may be a secret reference. Never user-editable. See [The onboarding check](#the-onboarding-check). |
+| `oidc` | `{mode, registration_endpoint, issuer, token, backchannel}` | The identity provider apps with native OIDC get a client at. `mode` is `dcr`, `manual` or `none`; `token` should be a secret reference. Never user-editable. See [Single sign-on for native OIDC apps](#single-sign-on-for-native-oidc-apps). |
 
 On disk each of these is wrapped:
 
@@ -51,7 +52,7 @@ with `"managed": false`; those still read, and are written back plain.)
 
 Over the HTTP API settings stay flat, plus `"managed": {"<setting>": "<owner>"}`.
 `PUT /api/settings` silently drops a managed field (the dashboard sends its whole settings
-object on every change), and never sets `feedback` or `onboarding` at all.
+object on every change), and never sets `feedback`, `onboarding` or `oidc` at all.
 `PUT /api/settings/routing` and `PUT /api/settings/capabilities` answer 409 while their setting
 is managed, and `PUT /api/settings` never sets `capabilities`. (Before the routing
 setting, `domains` was the managed name for its list of additional domains; a stored one
@@ -119,6 +120,49 @@ docker exec -i maison-app maison secret set onboarding_token <<<"$ONBOARDING_CHE
 docker exec -i maison-app maison settings set onboarding --owner yundera \
   <<<'{"check_url":"http://admin-app/api/onboarding/check","token":"${secret:onboarding_token}"}'
 ```
+
+## Single sign-on for native OIDC apps
+
+An app that declares an [`oidc` block](./x-compose-app.md#oidc) gets an OpenID Connect
+client of its own at the provider this setting names. Maison speaks only standards, so
+any provider fits: Keycloak, Zitadel, or a front for Dex such as mesh-auth's.
+
+| Field | Meaning |
+|---|---|
+| `mode` | `dcr`: register with **RFC 7591** (Dynamic Client Registration), update and delete with **RFC 7592**. `manual`: write only the issuer; the operator registers the client by hand and types its id and secret into the app's Env section. `none` (the default, and no setting at all): off. |
+| `registration_endpoint` | `dcr` only, required: the RFC 7591 endpoint Maison POSTs to. |
+| `issuer` | Required in `dcr` and `manual`: written as the app's `OIDC_ISSUER_URL` (a trailing `/` is dropped). |
+| `token` | `dcr` only, required: the initial access token, sent as `Authorization: Bearer`. A secret reference. |
+| `backchannel` | Where the provider reaches an app's `backchannel_logout` path: `internal` (`http://<container_name><path>`, the provider shares a network with the apps), `public` (`https://<APP_URL host><path>`) or `off` (the default; none registered). |
+
+In mode `dcr`, on an app's up:
+
+- **No registration yet** (or another `registration_endpoint`): `POST` the metadata —
+  `client_name` (the app id), `redirect_uris`, `post_logout_redirect_uris`,
+  `backchannel_logout_uri`, `scope`. The answer's `client_id`, `client_secret`,
+  `registration_client_uri` and `registration_access_token` are kept: the secret in the
+  app's `.env`, the rest in `<appDir>/.oidc.json`.
+- **Metadata changed** (an address added, a callback in a new listing): `PUT` it, with
+  `client_id`, on `registration_client_uri` with the registration access token. The token
+  the answer carries replaces the old one (Keycloak and Zitadel rotate it on every PUT). A
+  `401` or `404` means the provider lost the client: Maison registers again. A provider
+  that gave no `registration_client_uri` (no RFC 7592) gets a new `POST`.
+- **Nothing changed:** no call.
+- **Uninstall:** `DELETE` on `registration_client_uri`, best-effort.
+
+A provider error (RFC 7591's `{error, error_description}`, a `503` with `Retry-After` while
+it is not up) never fails the up: the app starts with its previous values and an
+`app.oidc:<app>` incident is raised, cleared by the next up that succeeds. A `token` that
+does not resolve switches the feature off.
+
+```sh
+docker exec -i maison-app maison secret set oidc_registration_token <<<"$OIDC_REGISTRATION_TOKEN"
+docker exec -i maison-app maison settings set oidc --owner mesh <<'EOF'
+{"mode":"dcr","registration_endpoint":"http://auth-registrar-dcr:9093/oidc/register","issuer":"https://auth.example.com","token":"${secret:oidc_registration_token}","backchannel":"internal"}
+EOF
+```
+
+A changed setting reaches each app on its next up (start, restart, update).
 
 ## Secrets
 

@@ -210,6 +210,24 @@ hand. See the [AppShield genericity study](https://github.com/NSL-SH/AppShield/b
 Gates from AppShield 4.2 also keep separate sessions on a box without a domain, where
 every app shares the box's IP (4.1 gates signed each other out).
 
+### Native OIDC apps
+
+An app that speaks OIDC itself (Immich, …) does not read its SSO from this file. It
+declares an [`oidc` block](./x-compose-app.md#oidc), and **Maison** gives it a client of
+its own at the deployment's identity provider, configured by the managed `oidc` setting
+([`config.md`](./config.md#single-sign-on-for-native-oidc-apps)), not by `.env.app`:
+
+| | Gated apps | Native OIDC apps |
+|---|---|---|
+| Declares | an AppShield service, `OIDC_*: ${OIDC_*:-}` in its compose | `x-compose-app.oidc` (callback paths) |
+| Configured by | `.env.app` | the managed `oidc` setting |
+| Client | one per app (registrar) or one shared | one per app, registered by Maison |
+| Variables | from `.env.app` | written per app: `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_DISCOVERY_URL` |
+
+The per-app values are written on every up after this file is applied, so an
+`OIDC_ISSUER_URL` here meant for the gates never reaches a native app. The two never
+meet in one app: a gated listing does not declare `oidc`.
+
 ## The default
 
 ```sh

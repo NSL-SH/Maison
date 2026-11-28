@@ -115,6 +115,7 @@ with **every** field below set once, to show what a fully loaded block looks lik
 | **`secrets`** | map | no | Values **generated once** and ensured in the app's `.env`. See [Secrets and variables](#secrets-and-variables). |
 | **`variables`** | map | no | Templates ensured in the app's `.env` on **every** up. See [Secrets and variables](#secrets-and-variables). |
 | **`credentials`** | object[] | no | The app's **initial logins**, shown to the operator the first time the app is opened. See [Credentials](#credentials). | — (a CasaOS app gets no credentials dialog) |
+| **`oidc`** | object | no | `{ callbacks, post_logout?, backchannel_logout?, scopes? }`, **paths only**. Asks for an OpenID Connect client of the app's own, for an app with **native** OIDC (not one behind an AppShield gate). On a box whose deployment offers SSO, Maison registers it and writes `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` and `OIDC_DISCOVERY_URL` into the app's `.env`. See [OIDC](#oidc). | — |
 | **`files`** | object[] | no | Individual files Maison writes — the escape hatch beside the [seed tree](#the-seed-tree). See [Files](#files). |
 | **`steps`** | object[] | no | [Script entries](#the-script-entry) run around the app's stack on every up, and after an unclean stop of the server: `{ name, at: setup\|started\|unclean-boot, run: once\|always }` plus `script` or `file`. See [Steps](#steps). | `pre-install-cmd` → a `setup` step, `post-install-cmd` → a `started` step, both `run: once` |
 | **`lifecycle`** | object | no | `{ stoppable, uninstallable, updatable }`, all default `true` — whether Maison may stop, uninstall or update the app. See [Lifecycle](#lifecycle-what-the-operator-may-do-to-the-app). | — |
@@ -524,9 +525,12 @@ the app's config all take the same path:
 
 ```
 data_version check → sync routing (override) → sync .env → seed the app's address
-  → folders → secrets → variables → [migrations] → setup steps → seed → files
+  → folders → secrets → variables → [oidc] → [migrations] → setup steps → seed → files
   → docker compose up -d --remove-orphans → started steps
 ```
+
+`[oidc]` runs only for an app that declares [`oidc`](#oidc) on a box that offers SSO,
+and is the one step before `compose up` that never fails the up: see below.
 
 The data-version check refuses to start an app whose data is in another shape than
 its compose expects (an update checks instead that the data is where its plan
@@ -844,6 +848,68 @@ sides) and data-destroying at worst (an encryption key), so it is not a generic
 operation.
 
 ---
+
+## OIDC
+
+An app that speaks OpenID Connect itself (Immich, Grafana, Nextcloud's `user_oidc`, …)
+asks for a client of its own:
+
+```yaml
+x-compose-app:
+  oidc:
+    callbacks: [/auth/login, /user-settings, /api/oauth/mobile-redirect]
+    post_logout: [/]                                # optional
+    backchannel_logout: /api/oauth/backchannel-logout  # optional
+    scopes: [openid, email, profile]                # optional; this is the default
+```
+
+Every entry is a **path**: the app does not know which hosts it is reached at, the box
+does. Maison registers each callback on each address in `APP_URLS`, so the client above
+on a box with two domains gets six redirect URIs, and a domain added later is a new
+one on the next up. `backchannel_logout` is reached where the deployment says
+(`http://<main service's container_name><path>` on the internal network, or
+`https://<APP_URL host><path>`, or not at all); the main service is the one of the
+first web-UI route, or the app's only service.
+
+On every up, after `variables` and before the setup steps, the seed tree and `files`,
+Maison ensures the client and writes into the app's `.env`:
+
+| Variable | Value |
+|---|---|
+| `OIDC_ISSUER_URL` | the provider's issuer |
+| `OIDC_DISCOVERY_URL` | `<issuer>/.well-known/openid-configuration` |
+| `OIDC_CLIENT_ID` | the app's client |
+| `OIDC_CLIENT_SECRET` | its secret, masked and locked in the env editor like a declared secret |
+
+So a [`files`](#files) entry with `ensure: always` can render the app's own OIDC config
+from them, and should: the secret can change (a provider that lost the client gets a
+new one). An app whose own config cannot be turned off without SSO should render the
+disabled form when `OIDC_CLIENT_ID` is empty — on a box without SSO none of these is
+written.
+
+- **Rewritten on every up.** `.env.app` may carry a deployment-wide `OIDC_ISSUER_URL`
+  for gated apps; the app's own values win, every time.
+- **Not fatal.** An identity provider that is down, or refuses, does not stop the app:
+  it comes up with the values it had, and an `app.oidc` incident says single sign-on is
+  not set up. The next up that succeeds clears it. An unchanged client costs no call
+  to the provider.
+- **Uninstall** deletes the client at the provider (best-effort); installing the app
+  again from its uninstall archive registers a new one.
+- **Mode manual** (a provider without dynamic registration): only `OIDC_ISSUER_URL` and
+  `OIDC_DISCOVERY_URL` are written. The app's **SSO** tab lists the redirect URIs to
+  register by hand; the operator then types the client id and secret into the Env
+  section as `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`, which Maison keeps.
+
+The registration is in `<appDir>/.oidc.json` (owner-only): client id, management URI,
+registration access token, and hashes of the metadata and secret last sent. Delete it
+to make the next up register a new client.
+
+Do not declare `OIDC_*` under `variables` or `secrets` beside `oidc` (`maison lint`
+refuses it), and do not declare `oidc` on an app behind an AppShield gate: the gate
+gets its SSO from `.env.app` ([`app-env.md`](./app-env.md#single-sign-on-for-gated-apps)).
+The block does not raise `schema_version`: an older build ignores it and the app
+installs without SSO. `maison lint` also reports a path that is not one (a URL, `..`,
+a fragment), a block with no callback, and a `backchannel_logout` with no main service.
 
 ## Files
 
