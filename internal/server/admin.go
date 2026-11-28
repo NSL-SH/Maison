@@ -81,6 +81,11 @@ func (s *Server) adminRouter() http.Handler {
 	r.Get("/backup/status", s.handleBackupStatus)
 	r.Post("/backup/engines/{id}/init", s.handleInitEngine)
 	r.Post("/backup/engines/{id}/recover", s.handleRecoverEngine)
+	// The SSO settings page's read-outs and per-app levers, for an operator with a
+	// shell on the box and no dashboard login: `maison oidc …` in the CLI.
+	r.Get("/oidc", s.handleGetOIDC)
+	r.Get("/oidc/check", s.handleCheckOIDC)
+	r.Post("/oidc/apps/{id}/{action}", s.handleOIDCAppAction)
 	return r
 }
 

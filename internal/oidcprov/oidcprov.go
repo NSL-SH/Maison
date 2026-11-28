@@ -530,3 +530,85 @@ func SaveState(dir string, st *State) error {
 	}
 	return os.Rename(name, path)
 }
+
+// Probe is the outcome of a live check of one of the provider's URLs, as the SSO
+// settings page shows it.
+type Probe struct {
+	URL string `json:"url"`
+	OK  bool   `json:"ok"`
+	// Status is the HTTP status the URL answered with; 0 when it did not answer.
+	Status int `json:"status,omitempty"`
+	// Detail says what went wrong, or what was found.
+	Detail string `json:"detail,omitempty"`
+}
+
+// CheckDiscovery fetches the issuer's OpenID configuration and checks that it is
+// the issuer's: a document naming another issuer is one every app would refuse.
+func CheckDiscovery(ctx context.Context, issuer string) Probe {
+	p := Probe{URL: Provider{Issuer: issuer}.DiscoveryURL()}
+	if p.URL == "" {
+		p.Detail = "no issuer is set"
+		return p
+	}
+	resp, err := call(ctx, http.MethodGet, p.URL, "", nil)
+	if err != nil {
+		p.Detail = err.Error()
+		return p
+	}
+	defer resp.Body.Close()
+	p.Status = resp.StatusCode
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, maxResponse))
+	if resp.StatusCode != http.StatusOK {
+		p.Detail = "answered " + resp.Status
+		return p
+	}
+	var doc struct {
+		Issuer                string `json:"issuer"`
+		AuthorizationEndpoint string `json:"authorization_endpoint"`
+	}
+	if err := json.Unmarshal(b, &doc); err != nil {
+		p.Detail = "the answer is not an OpenID configuration (not JSON)"
+		return p
+	}
+	if strings.TrimRight(doc.Issuer, "/") != strings.TrimRight(issuer, "/") {
+		p.Detail = fmt.Sprintf("the document names issuer %q", doc.Issuer)
+		return p
+	}
+	if doc.AuthorizationEndpoint == "" {
+		p.Detail = "the document has no authorization_endpoint"
+		return p
+	}
+	p.OK = true
+	return p
+}
+
+// CheckRegistration tells whether the registration endpoint answers, without
+// registering anything: a GET, then an OPTIONS, with no token and no body. RFC 7591
+// defines only POST there, so a refusal (405, 401, 400) is the endpoint answering.
+// A server with no GET route at all answers 404 — the OPTIONS, which a framework
+// answers with the route's Allow, tells that from a wrong path. A 404 to both is a
+// wrong path, and a 5xx a proxy whose upstream is down: neither is an endpoint a
+// POST would reach.
+func CheckRegistration(ctx context.Context, endpoint string) Probe {
+	p := Probe{URL: endpoint}
+	if endpoint == "" {
+		p.Detail = "no registration endpoint is set"
+		return p
+	}
+	for _, method := range []string{http.MethodGet, http.MethodOptions} {
+		resp, err := call(ctx, method, endpoint, "", nil)
+		if err != nil {
+			p.Detail = err.Error()
+			return p
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxResponse))
+		resp.Body.Close()
+		p.Status = resp.StatusCode
+		p.Detail = method + " answered " + resp.Status
+		p.OK = resp.StatusCode < 500 && resp.StatusCode != http.StatusNotFound
+		if resp.StatusCode != http.StatusNotFound {
+			break
+		}
+	}
+	return p
+}

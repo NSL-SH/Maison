@@ -39,6 +39,9 @@ const cliUsage = `usage: maison <command>
   backup status                        print the backup status (as GET /api/backup/status)
   backup init <engine>                 create the engine's repository; the password on stdin
   backup recover <engine>              reattach to the existing repository; its key on stdin
+  oidc status                          print single sign-on: the setting, and each OIDC app's client
+  oidc check                           check that the issuer and the registration endpoint answer
+  oidc resync|rotate|remove <app>      re-sync, rotate the secret of, or delete an app's OIDC client
   lint <docker-compose.yml>…           check store compose files as Maison reads them (no server needed)
 
 Manageable settings: capabilities, feedback, oidc, onboarding, routing, smtp.
@@ -172,6 +175,19 @@ func parseCLI(args []string, stdin io.Reader) (method, path string, body []byte,
 			return usage()
 		}
 		return http.MethodGet, "/backup/status", nil, nil
+	case "oidc status", "oidc check":
+		if len(args) != 2 {
+			return usage()
+		}
+		if args[1] == "check" {
+			return http.MethodGet, "/oidc/check", nil, nil
+		}
+		return http.MethodGet, "/oidc", nil, nil
+	case "oidc resync", "oidc rotate", "oidc remove":
+		if len(args) != 3 {
+			return usage()
+		}
+		return http.MethodPost, "/oidc/apps/" + url.PathEscape(args[2]) + "/" + args[1], nil, nil
 	case "backup init", "backup recover":
 		if len(args) != 3 {
 			return usage()
@@ -198,6 +214,9 @@ func timeoutFor(path string) time.Duration {
 	case strings.HasSuffix(path, "/recover"):
 		return recoverTimeout
 	case strings.HasSuffix(path, "/init"):
+		return initTimeout
+	case strings.HasPrefix(path, "/oidc/apps/"):
+		// A re-sync or a rotation may bring the app up again before answering.
 		return initTimeout
 	}
 	return callTimeout

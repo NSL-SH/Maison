@@ -132,3 +132,11 @@ func mainHost(fs []*composefile.File, ca *xcomposeapp.App) string {
 	_, host := merged.MainService(ca)
 	return host
 }
+
+// OIDCIncidentID is the id of the app's single sign-on incident, for the SSO
+// settings page's actions, which raise and clear the same one an up does.
+func OIDCIncidentID(project string) string { return oidcIncidentID(project) }
+
+// OIDCIncident is the incident an up raises when the app's client could not be
+// registered or updated.
+func OIDCIncident(project string, err error) incident.Report { return oidcIncident(project, err) }

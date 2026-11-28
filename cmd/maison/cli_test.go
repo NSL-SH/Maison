@@ -26,6 +26,11 @@ func TestParseCLI(t *testing.T) {
 		{"backup init kopia", "correct horse battery staple\n", "POST", "/backup/engines/kopia/init", `{"confirmed":true,"key":"correct horse battery staple"}`},
 		{"backup init kopia", "a \"quoted\" pw  \r\n", "POST", "/backup/engines/kopia/init", `{"confirmed":true,"key":"a \"quoted\" pw  "}`},
 		{"backup recover kopia", "the old key\n", "POST", "/backup/engines/kopia/recover", `{"key":"the old key"}`},
+		{"oidc status", "", "GET", "/oidc", ""},
+		{"oidc check", "", "GET", "/oidc/check", ""},
+		{"oidc resync immich", "", "POST", "/oidc/apps/immich/resync", ""},
+		{"oidc rotate immich", "", "POST", "/oidc/apps/immich/rotate", ""},
+		{"oidc remove immich", "", "POST", "/oidc/apps/immich/remove", ""},
 	}
 	for _, c := range cases {
 		m, p, b, err := parseCLI(strings.Fields(c.args), strings.NewReader(c.stdin))
