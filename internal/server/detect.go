@@ -656,7 +656,7 @@ func (s *Server) checkApps(ctx context.Context, d *detector) {
 	for _, inc := range s.incidents.Snapshot().Open {
 		switch inc.Kind {
 		case incident.KindAppUnhealthy, incident.KindAppPartial, incident.KindAppStackup, incident.KindAppUpdate,
-			incident.KindAppAddress, incident.KindAppOOM, incident.KindAppRequirement:
+			incident.KindAppAddress, incident.KindAppOOM, incident.KindAppRequirement, incident.KindAppOIDC:
 			if _, app, ok := strings.Cut(inc.ID, ":"); ok && !live[app] {
 				s.incidents.Resolve(inc.ID)
 			}

@@ -37,6 +37,11 @@ type Spec struct {
 	Inputs       []xcomposeapp.Input
 	Files        []xcomposeapp.File
 	Steps        []xcomposeapp.Step
+	// OIDC is the app's request for a client of its own (see ensureOIDC), and
+	// MainHost the name its main service is reached at, for the back-channel
+	// logout URI.
+	OIDC     *xcomposeapp.OIDC
+	MainHost string
 }
 
 // Load resolves the lifecycle spec from an app's compose files, in the order
@@ -58,6 +63,10 @@ func Load(files []string) Spec {
 		spec.Certificates = ca.Certificates
 		spec.Secrets, spec.Variables, spec.Files, spec.Steps = ca.Secrets, ca.Variables, ca.Files, ca.Steps
 		spec.Inputs = ca.Inputs
+		if ca.OIDC != nil {
+			spec.OIDC = ca.OIDC
+			spec.MainHost = mainHost(fs, ca)
+		}
 	}
 	return spec
 }
@@ -218,7 +227,7 @@ func UpWith(ctx context.Context, cfg config.Config, project, dir string, files [
 // path into a stack goes through: directories, then the values its templates
 // reference, then the files themselves.
 //
-//	folders → secrets → variables → [migrations] → setup steps → seed → files
+//	folders → secrets → variables → [oidc] → [migrations] → setup steps → seed → files
 //
 // Each step is idempotent and each is fatal: an app whose directory is missing,
 // whose secret could not be generated, or whose config file could not be
@@ -252,6 +261,9 @@ func converge(ctx context.Context, cfg config.Config, project, dir string, spec 
 	if err := EnsureVariables(cfg, project, dir, spec.Variables, captures); err != nil {
 		return nil, err
 	}
+	// Never fatal: an app whose identity provider is down still starts, on the
+	// sign-on settings it had.
+	ensureOIDC(ctx, cfg, project, dir, spec, prior)
 	if err := EnsureInputRows(dir, spec.Inputs); err != nil {
 		return nil, err
 	}

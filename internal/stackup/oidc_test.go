@@ -1,0 +1,163 @@
+package stackup
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/yundera/maison/internal/appenv"
+	"github.com/yundera/maison/internal/config"
+	"github.com/yundera/maison/internal/envinject"
+	"github.com/yundera/maison/internal/incident"
+	"github.com/yundera/maison/internal/oidcprov"
+	"github.com/yundera/maison/internal/xcomposeapp"
+)
+
+// oidcApp sets up an app folder whose .env.app carries a deployment-wide OIDC_*
+// (a gate's), and a provider that registers clients.
+func oidcApp(t *testing.T) (cfg config.Config, dir string, posts *atomic.Int32, down *atomic.Bool, reports *[]incident.Report) {
+	t.Helper()
+	posts, down = &atomic.Int32{}, &atomic.Bool{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if down.Load() {
+			w.Header().Set("Retry-After", "15")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		if r.Method != http.MethodPost || r.Header.Get("Authorization") != "Bearer tok" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		posts.Add(1)
+		var m map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&m)
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"client_id": m["client_name"], "client_secret": "s3cret", "client_secret_expires_at": 0,
+			"registration_client_uri": "http://" + r.Host + "/register/immich", "registration_access_token": "rat",
+		})
+	}))
+	t.Cleanup(srv.Close)
+
+	cfg = testConfig(t)
+	if err := os.MkdirAll(cfg.StateDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(appenv.Path(cfg), []byte("OIDC_ISSUER_URL=https://gate-issuer.example\nOIDC_CLIENT_ID=shared\nOIDC_REGISTRAR_URL=http://registrar\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.OIDC = func() oidcprov.Provider {
+		return oidcprov.Provider{Mode: oidcprov.ModeDCR, RegistrationEndpoint: srv.URL + "/register", Issuer: "https://auth.box.example", Token: "tok", Backchannel: oidcprov.BackchannelInternal}
+	}
+	reports = &[]incident.Report{}
+	cfg.Report = func(r incident.Report) { *reports = append(*reports, r) }
+	cfg.Resolve = func(string) {}
+
+	dir = filepath.Join(cfg.AppsDir(), "immich")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("APP_URLS=https://immich-box.example\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return cfg, dir, posts, down, reports
+}
+
+func oidcSpec() Spec {
+	return Spec{OIDC: &xcomposeapp.OIDC{Callbacks: []string{"/auth/login"}}, MainHost: "immich"}
+}
+
+// syncAndConverge is the part of an up that matters here: appenv.Sync, then
+// converge, with prior the .env as the up found it.
+func syncAndConverge(t *testing.T, cfg config.Config, dir string) map[string]string {
+	t.Helper()
+	prior := envinject.EnvFileVars(readEnvFile(dir))
+	if err := appenv.Sync(cfg, "immich", dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Converge(context.Background(), cfg, "immich", dir, oidcSpec(), prior); err != nil {
+		t.Fatalf("converge: %v", err)
+	}
+	return envinject.EnvFileVars(readEnvFile(dir))
+}
+
+func TestOIDCVarsOverrideTheDeploymentsOnEveryUp(t *testing.T) {
+	cfg, dir, posts, down, reports := oidcApp(t)
+	want := map[string]string{
+		"OIDC_ISSUER_URL":    "https://auth.box.example",
+		"OIDC_DISCOVERY_URL": "https://auth.box.example/.well-known/openid-configuration",
+		"OIDC_CLIENT_ID":     "immich",
+		"OIDC_CLIENT_SECRET": "s3cret",
+	}
+	check := func(env map[string]string) {
+		t.Helper()
+		for k, v := range want {
+			if env[k] != v {
+				t.Errorf("%s = %q, want %q", k, env[k], v)
+			}
+		}
+	}
+	check(syncAndConverge(t, cfg, dir))
+	if posts.Load() != 1 {
+		t.Fatalf("posts = %d", posts.Load())
+	}
+	st, err := oidcprov.LoadState(dir)
+	if err != nil || st == nil || st.ClientID != "immich" || st.RegistrationAccessToken != "rat" {
+		t.Fatalf("state = %+v, %v", st, err)
+	}
+	if fi, _ := os.Stat(filepath.Join(dir, oidcprov.StateFile)); fi == nil {
+		t.Fatal("no state file")
+	}
+
+	// The next up: Sync writes the gate's values back first; ours win again, with
+	// no call to the provider.
+	check(syncAndConverge(t, cfg, dir))
+	if posts.Load() != 1 {
+		t.Fatalf("an unchanged up registered again: posts = %d", posts.Load())
+	}
+
+	// The provider down while the metadata changed: the up still succeeds, the app
+	// keeps its values over the gate's, and an incident says so.
+	down.Store(true)
+	if err := envinject.EnsureVars(filepath.Join(dir, ".env"), map[string]string{"APP_URLS": "https://immich-box.example,https://immich.other.example"}); err != nil {
+		t.Fatal(err)
+	}
+	check(syncAndConverge(t, cfg, dir))
+	if len(*reports) != 1 || (*reports)[0].ID != "app.oidc:immich" || (*reports)[0].Kind != incident.KindAppOIDC ||
+		!strings.Contains((*reports)[0].Detail, "503") {
+		t.Fatalf("reports = %+v", *reports)
+	}
+}
+
+func TestOIDCOffLeavesTheEnvAlone(t *testing.T) {
+	cfg, dir, posts, _, _ := oidcApp(t)
+	cfg.OIDC = func() oidcprov.Provider { return oidcprov.Provider{Mode: oidcprov.ModeNone} }
+	env := syncAndConverge(t, cfg, dir)
+	if env["OIDC_ISSUER_URL"] != "https://gate-issuer.example" || posts.Load() != 0 {
+		t.Fatalf("mode none touched the app: %v, posts %d", env, posts.Load())
+	}
+	if st, _ := oidcprov.LoadState(dir); st != nil {
+		t.Fatal("mode none wrote a state")
+	}
+}
+
+func TestOIDCManualWritesOnlyTheIssuer(t *testing.T) {
+	cfg, dir, posts, _, _ := oidcApp(t)
+	cfg.OIDC = func() oidcprov.Provider {
+		return oidcprov.Provider{Mode: oidcprov.ModeManual, Issuer: "https://idp.example/realms/home"}
+	}
+	if err := envinject.EnsureVars(filepath.Join(dir, ".env"), map[string]string{"OIDC_CLIENT_ID": "typed", "OIDC_CLIENT_SECRET": "by-hand"}); err != nil {
+		t.Fatal(err)
+	}
+	env := syncAndConverge(t, cfg, dir)
+	if env["OIDC_ISSUER_URL"] != "https://idp.example/realms/home" || env["OIDC_CLIENT_SECRET"] != "by-hand" ||
+		env["OIDC_CLIENT_ID"] != "typed" || posts.Load() != 0 {
+		t.Fatalf("manual: %v, posts %d", env, posts.Load())
+	}
+}

@@ -111,8 +111,12 @@ const (
 	KindAppUninstall   = "app.uninstall"
 	KindAppUpdate      = "app.update"
 	KindAppStackup     = "app.stackup"
-	KindStoreSource    = "store.source"
-	KindTest           = "test.notification"
+	// KindAppOIDC is an app that declares an oidc block whose client could not be
+	// registered or updated at the deployment's identity provider (stackup's
+	// ensureOIDC). One per app: "app.oidc:<app>".
+	KindAppOIDC     = "app.oidc"
+	KindStoreSource = "store.source"
+	KindTest        = "test.notification"
 
 	// Sustained resource starvation, judged over recorded history (server/resources
 	// detectors). One each per box: "host.cpu", "host.memory", "disk.trend".
