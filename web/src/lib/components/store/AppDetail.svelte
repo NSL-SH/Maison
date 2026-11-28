@@ -326,6 +326,9 @@
     color: hsl(38, 62%, 28%);
     font-size: 0.85rem;
   }
+  .warning > div {
+    min-width: 0;
+  }
   .warning .sign {
     font-size: 1rem;
     line-height: 1.2;
@@ -384,12 +387,14 @@
     min-width: 0;
   }
   h1 {
+    overflow-wrap: anywhere;
     margin: 0 0 0.4rem;
     font-size: 1.5rem;
     font-weight: 600;
     color: #29343d;
   }
   .tagline {
+    overflow-wrap: anywhere;
     margin: 0 0 0.9rem;
     color: hsl(0, 0%, 45%);
     font-size: 0.9rem;

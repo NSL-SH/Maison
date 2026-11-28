@@ -356,7 +356,14 @@
   .body {
     flex: 1;
     min-height: 0;
+    min-width: 0;
     overflow-y: auto;
+    /* The panel scrolls one way only. Every element is sized to fit (see the
+       phone rules below); this is the backstop, so store data we did not foresee
+       (a long unbroken name, say) is clipped rather than making the panel scroll
+       sideways on a phone. */
+    overflow-x: hidden;
+    overscroll-behavior: contain;
     padding: 1rem 1.5rem 2rem;
   }
 

@@ -327,7 +327,7 @@
        whose button sits against the card's right edge. */
     left: 0;
     min-width: 15rem;
-    max-width: calc(100vw - 2rem);
+    max-width: 22rem;
     padding: 0.3rem;
     border-radius: 0.6rem;
     background: #fff;
@@ -454,5 +454,50 @@
   }
   .pct {
     font-variant-numeric: tabular-nums;
+  }
+  /* A label never pushes its row wider than the space it was given. */
+  .wrap,
+  .pill {
+    max-width: 100%;
+    min-width: 0;
+  }
+  .pill {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .row .date {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  /* Phone: the menu is a sheet pinned to the bottom of the screen, edge to edge,
+     instead of a dropdown hanging from the button. Hung from the button it starts
+     a third of the way across and runs off the right edge, and the panel scrolls
+     sideways to reach it. */
+  @media (max-width: 640px) {
+    .picker {
+      position: fixed;
+      top: auto;
+      left: 0.75rem;
+      right: 0.75rem;
+      bottom: max(0.75rem, env(safe-area-inset-bottom));
+      min-width: 0;
+      max-width: none;
+      max-height: 60vh;
+      overflow-y: auto;
+      padding: 0.4rem;
+      border-radius: 0.9rem;
+      box-shadow: 0 12px 40px hsla(216, 40%, 20%, 0.3);
+    }
+    .row {
+      padding: 0.7rem 0.6rem;
+      font-size: 0.9rem;
+    }
+    .row .meta {
+      font-size: 0.78rem;
+    }
+    .picker .head,
+    .picker .note {
+      font-size: 0.72rem;
+    }
   }
 </style>
