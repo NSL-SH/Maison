@@ -226,6 +226,10 @@ type Registry struct {
 	// whether to stop or restart an app (isRunning) deliberately do not.
 	containers *containerCache
 
+	// restartHook, when set (tests), stands in for restartIfRunning's Docker part:
+	// it is called with the app's id and says whether the app was brought up again.
+	restartHook func(ctx context.Context, id string) (bool, error)
+
 	mu         sync.Mutex
 	lifecycles map[string]lifecycle       // app id -> lifecycle from the last listing
 	busy       map[string]int             // app id -> in-flight operation count

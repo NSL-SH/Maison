@@ -161,3 +161,44 @@ func TestOIDCManualWritesOnlyTheIssuer(t *testing.T) {
 		t.Fatalf("manual: %v, posts %d", env, posts.Load())
 	}
 }
+
+// An app whose owner turned single sign-on off gets no client, and none of the
+// OIDC_* either: not its own, and not the deployment-wide ones .env.app hands
+// every app, which appenv.Sync writes in on the same up.
+func TestOIDCAppTurnedOffGetsNoClientAndNoSharedVars(t *testing.T) {
+	cfg, dir, posts, _, reports := oidcApp(t)
+	if err := oidcprov.SetOff(dir, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := envinject.EnsureVars(filepath.Join(dir, ".env"), map[string]string{"MINE": "kept", "OIDC_TYPED_BY_HAND": "kept"}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		env := syncAndConverge(t, cfg, dir)
+		for _, k := range oidcprov.Vars {
+			if _, ok := env[k]; ok {
+				t.Fatalf("up %d: %s in the .env of an app with SSO off: %v", i, k, env)
+			}
+		}
+		if _, ok := env["OIDC_REGISTRAR_URL"]; ok {
+			t.Fatalf("up %d: .env.app's OIDC_REGISTRAR_URL reached an app with SSO off: %v", i, env)
+		}
+		if env["MINE"] != "kept" || env["OIDC_TYPED_BY_HAND"] != "kept" {
+			t.Fatalf("up %d: a variable of the app's own was dropped: %v", i, env)
+		}
+	}
+	if posts.Load() != 0 || len(*reports) != 0 {
+		t.Fatalf("posts = %d, reports = %v", posts.Load(), *reports)
+	}
+	if st, _ := oidcprov.LoadState(dir); st != nil {
+		t.Fatal("a state was written")
+	}
+
+	// Back on: the next up registers.
+	if err := oidcprov.SetOff(dir, false); err != nil {
+		t.Fatal(err)
+	}
+	if env := syncAndConverge(t, cfg, dir); env["OIDC_CLIENT_ID"] != "immich" || posts.Load() != 1 {
+		t.Fatalf("on: %v, posts %d", env, posts.Load())
+	}
+}

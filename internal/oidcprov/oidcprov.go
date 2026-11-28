@@ -77,6 +77,32 @@ var Vars = []string{VarIssuer, VarDiscovery, VarClientID, VarClientSecret}
 // StateFile is where a registration is remembered, in the app's folder.
 const StateFile = ".oidc.json"
 
+// OffFile is the owner's opt-out, in the app's folder: while it exists the app gets
+// no client and no OIDC_* (see IsOff). It lives with the app, so it survives an
+// update, a restart and a restore of a backup of the folder; an uninstall takes it
+// with the folder, and a fresh install of the same app starts with single sign-on
+// on. Its content is informational (when it was written); only its presence counts.
+const OffFile = ".oidc-off"
+
+// IsOff reports whether the owner turned single sign-on off for the app in dir.
+func IsOff(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, OffFile))
+	return err == nil
+}
+
+// SetOff writes or removes the app's opt-out (OffFile).
+func SetOff(dir string, off bool) error {
+	path := filepath.Join(dir, OffFile)
+	if !off {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	b := []byte("single sign-on turned off for this app by its owner on " + time.Now().UTC().Format(time.RFC3339) + "\n")
+	return os.WriteFile(path, b, 0o644)
+}
+
 // Timeout bounds one call to the provider. It runs on an app's up, which must not
 // hang on a provider that does not answer.
 const Timeout = 15 * time.Second

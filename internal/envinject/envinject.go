@@ -112,6 +112,40 @@ func EnsureVars(envPath string, vars map[string]string) error {
 	return WriteEnvFile(envPath, patched)
 }
 
+// RemoveVars drops keys from an app's .env, line and all, leaving everything else
+// as it stands. A file without any of them is not rewritten; a missing file is
+// nothing to remove.
+func RemoveVars(envPath string, keys ...string) error {
+	raw, err := os.ReadFile(envPath)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	drop := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		drop[k] = true
+	}
+	out := []Var{}
+	removed := false
+	for _, v := range ParseEnvFile(raw) {
+		if drop[v.Key] {
+			removed = true
+			continue
+		}
+		out = append(out, v)
+	}
+	if !removed {
+		return nil
+	}
+	patched, err := PatchEnvFile(raw, out)
+	if err != nil {
+		return err
+	}
+	return WriteEnvFile(envPath, patched)
+}
+
 // Env returns the process environment plus the base interpolation variables so
 // that `docker compose` resolves ${PUID}, ${DATA_ROOT}, ${AppID}, etc.
 func Env(cfg config.Config, appID string) []string {

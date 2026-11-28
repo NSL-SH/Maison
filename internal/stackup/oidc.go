@@ -4,7 +4,10 @@ import (
 	"context"
 	"log"
 	"path/filepath"
+	"sort"
+	"strings"
 
+	"github.com/yundera/maison/internal/appenv"
 	"github.com/yundera/maison/internal/composefile"
 	"github.com/yundera/maison/internal/config"
 	"github.com/yundera/maison/internal/envinject"
@@ -28,7 +31,20 @@ import (
 func ensureOIDC(ctx context.Context, cfg config.Config, project, dir string, spec Spec, prior map[string]string) {
 	id := oidcIncidentID(project)
 	p := cfg.OIDCProvider()
-	if spec.OIDC == nil || !p.Enabled() {
+	if spec.OIDC == nil {
+		cfg.ResolveIncident(id)
+		return
+	}
+	if oidcprov.IsOff(dir) {
+		// The owner turned single sign-on off for this app (the SSO settings page,
+		// `maison oidc off`): no client, and no OIDC_* at all — not even the
+		// deployment-wide ones appenv.Sync just copied from .env.app, which would
+		// sign the app (or its gate) in through a shared client or a registrar.
+		stripOIDC(cfg, project, filepath.Join(dir, ".env"))
+		cfg.ResolveIncident(id)
+		return
+	}
+	if !p.Enabled() {
 		cfg.ResolveIncident(id)
 		return
 	}
@@ -77,6 +93,34 @@ func ensureOIDC(ctx context.Context, cfg config.Config, project, dir string, spe
 		return
 	}
 	cfg.ResolveIncident(id)
+}
+
+// stripOIDC removes the single sign-on variables from the app's .env (OIDCOffKeys).
+func stripOIDC(cfg config.Config, project, envPath string) {
+	if err := envinject.RemoveVars(envPath, OIDCOffKeys(cfg)...); err != nil {
+		log.Printf("%s: oidc: removing the variables of an app with single sign-on off: %v", project, err)
+	}
+}
+
+// OIDCOffKeys are the variables an app whose single sign-on is off does not get:
+// the four Maison writes for an oidc block (oidcprov.Vars), and every OIDC_* the
+// deployment's .env.app hands every app (a shared client, a registrar's address),
+// which appenv.Sync copies in on each up. An OIDC_* the operator wrote into the
+// app's own .env by hand, and that .env.app does not set, is theirs and stays.
+func OIDCOffKeys(cfg config.Config) []string {
+	keys := append([]string(nil), oidcprov.Vars...)
+	seen := map[string]bool{}
+	for _, k := range keys {
+		seen[k] = true
+	}
+	var shared []string
+	for k := range appenv.Load(cfg) {
+		if strings.HasPrefix(k, "OIDC_") && !seen[k] {
+			shared = append(shared, k)
+		}
+	}
+	sort.Strings(shared)
+	return append(keys, shared...)
 }
 
 // restorePriorOIDC puts back the OIDC_* values the app had before this up, over

@@ -23,6 +23,9 @@ type OIDCInfo struct {
 	BackchannelLogoutURI   string   `json:"backchannel_logout_uri,omitempty"`
 	// Problem says why there are no URIs yet (no address, no callback).
 	Problem string `json:"problem,omitempty"`
+	// Off says the owner turned single sign-on off for this app (Settings › Single
+	// sign-on): it gets no client and no OIDC_* whatever the mode.
+	Off bool `json:"sso_off,omitempty"`
 }
 
 // OIDCInfo describes a managed app's OIDC client. os.ErrNotExist when the app is
@@ -36,8 +39,8 @@ func (r *Registry) OIDCInfo(id string) (OIDCInfo, error) {
 		return OIDCInfo{}, os.ErrNotExist
 	}
 	p := r.cfg.OIDCProvider()
-	info := OIDCInfo{Mode: p.Mode}
-	if !p.Enabled() {
+	info := OIDCInfo{Mode: p.Mode, Off: oidcprov.IsOff(dir)}
+	if !p.Enabled() || info.Off {
 		return info, nil
 	}
 	info.Issuer = p.Issuer
