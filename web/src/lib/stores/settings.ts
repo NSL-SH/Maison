@@ -216,6 +216,11 @@ export interface OIDCAppRow {
   has_secret: boolean
   /** Why there is nothing to register (no address, no callback). */
   problem?: string
+  /** The owner turned single sign-on off for this app: no client, no OIDC_*. */
+  sso_off: boolean
+  /** A registration the app does not sign in with (off, or an old provider's),
+   *  whose deletion Remove client retries. */
+  stale_client?: boolean
   incident?: OIDCIncident
 }
 
@@ -231,6 +236,8 @@ export interface OIDCView {
   /** A registration token is configured. The token itself never travels. */
   token_set: boolean
   account_url?: string
+  /** Where "Sign out" goes: an absolute URL or a path on this origin. */
+  sign_out_url?: string
   apps: OIDCAppRow[]
 }
 
@@ -254,9 +261,10 @@ export interface OIDCSettingEdit {
   token: string
   backchannel: string
   account_url: string
+  sign_out_url: string
 }
 
-export type OIDCAction = 'resync' | 'rotate' | 'remove'
+export type OIDCAction = 'off' | 'on' | 'resync' | 'rotate' | 'remove'
 
 export interface OIDCOutcome {
   action: string
@@ -265,6 +273,8 @@ export interface OIDCOutcome {
   secret_changed?: boolean
   restarted?: boolean
   redirect_uris?: string[]
+  /** What did not go as it should without failing the action. */
+  warning?: string
 }
 
 export interface OIDCActionResult {
@@ -279,3 +289,20 @@ export const oidcAppAction = (id: string, action: OIDCAction) =>
   api.post<OIDCActionResult>(`/api/settings/oidc/apps/${encodeURIComponent(id)}/${action}`)
 export const saveOIDCManual = (id: string, client_id: string, client_secret: string) =>
   api.put<OIDCActionResult>(`/api/settings/oidc/apps/${encodeURIComponent(id)}/manual`, { client_id, client_secret })
+
+// ── Sign out ──────────────────────────────────────────────────────────────────────
+// Maison keeps no session of its own. When the deployment (or the owner) says where
+// its sign-in's sign-out is (the oidc setting's sign_out_url), the menu offers
+// "Sign out" as a plain link there; otherwise nothing.
+
+export const signOutURL = writable<string>('')
+
+/** Asked once per page load; a failure is no sign-out to offer. */
+export async function loadSession() {
+  try {
+    const r = await api.get<{ sign_out_url?: string }>('/api/session')
+    signOutURL.set(r.sign_out_url ?? '')
+  } catch {
+    signOutURL.set('')
+  }
+}

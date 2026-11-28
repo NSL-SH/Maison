@@ -24,6 +24,8 @@
   <p class="error">{error}</p>
 {:else if !info}
   <p class="hint">{$t('loading')}</p>
+{:else if info.sso_off}
+  <p class="hint">{$t('sso_app_off_tab', { name })}</p>
 {:else if info.mode !== 'dcr' && info.mode !== 'manual'}
   <p class="hint">{$t('sso_off', { name })}</p>
 {:else}

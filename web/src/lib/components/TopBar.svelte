@@ -1,6 +1,6 @@
 <script lang="ts">
   import { clickOutside } from '../actions'
-  import { settings } from '../stores/settings'
+  import { settings, signOutURL, loadSession } from '../stores/settings'
   import { t, languages } from '../i18n'
   import { openSettings } from '../route'
   import {
@@ -106,6 +106,11 @@
     open = false
     feedbackOpen.set(true)
   }
+
+  // Sign out is the deployment's: Maison keeps no session, so the entry exists only
+  // when the oidc setting names where the box's sign-in signs out (sign_out_url),
+  // and it is a plain link, a top-level navigation that leaves the dashboard.
+  loadSession()
 
   function toggleWidget(key: string) {
     settings.update((s) => ({ ...s, widgets: { ...s.widgets, [key]: !s.widgets[key] } }))
@@ -258,6 +263,15 @@
                 <path d="M5 5h14v10H9l-4 4z" />
               </svg>
             </button>
+          {/if}
+
+          {#if $signOutURL}
+            <a class="action" href={$signOutURL}>
+              <span>{$t('sign_out')}</span>
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10" />
+              </svg>
+            </a>
           {/if}
 
           <button class="more" onclick={more}>
@@ -545,6 +559,10 @@
     color: var(--grey-800);
     font-size: 0.85rem;
     cursor: pointer;
+  }
+  a.action {
+    box-sizing: border-box;
+    text-decoration: none;
   }
   .action:hover {
     background: rgba(0, 0, 0, 0.05);

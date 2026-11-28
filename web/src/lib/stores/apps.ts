@@ -522,6 +522,8 @@ export interface AppOIDC {
   post_logout_redirect_uris?: string[]
   backchannel_logout_uri?: string
   problem?: string
+  /** The owner turned single sign-on off for this app. */
+  sso_off?: boolean
 }
 
 export async function appOIDC(id: string): Promise<AppOIDC> {

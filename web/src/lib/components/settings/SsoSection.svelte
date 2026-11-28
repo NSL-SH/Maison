@@ -6,15 +6,18 @@
   //    the box, that the issuer's discovery answers and that the registration
   //    endpoint is reachable (nothing is registered by the check).
   //  - Apps: every installed app that declares x-compose-app `oidc`, with its client,
-  //    its last sync and its open app.oidc incident; and, per app, Re-sync, Rotate
-  //    secret and Remove client, each confirmed in the page.
+  //    its last sync and its open app.oidc incident; and, per app, the Single
+  //    sign-on On/Off switch (durable: the app gets no client and no OIDC_* while
+  //    off), Re-sync and Rotate secret, and Remove client for a stale client only,
+  //    each confirmed in the page.
   //  - Mode manual: per app, the redirect URIs to register by hand, and the client
   //    id and secret to store.
   //  - On a box nobody manages it on, the setting itself is edited here. Managed, it
   //    is read-only and says by whom.
   //
   // Provider-neutral: the page names no provider. Where accounts are managed is the
-  // setting's account_url, linked when one is given.
+  // setting's account_url, linked when one is given; where signing out goes is its
+  // sign_out_url, linked here and from the dashboard's menu.
   import { onMount } from 'svelte'
   import { ApiError } from '../../api/client'
   import { appOIDC } from '../../stores/apps'
@@ -67,7 +70,7 @@
   const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
   function blank(): OIDCSettingEdit {
-    return { mode: 'none', registration_endpoint: '', issuer: '', token: '', backchannel: 'off', account_url: '' }
+    return { mode: 'none', registration_endpoint: '', issuer: '', token: '', backchannel: 'off', account_url: '', sign_out_url: '' }
   }
 
   function toDraft(v: OIDCView): OIDCSettingEdit {
@@ -78,6 +81,7 @@
       token: '',
       backchannel: v.backchannel || 'off',
       account_url: v.account_url ?? '',
+      sign_out_url: v.sign_out_url ?? '',
     }
   }
 
@@ -134,6 +138,12 @@
   function describe(o: OIDCOutcome): string {
     const parts: string[] = []
     switch (o.action) {
+      case 'off':
+        parts.push($t('sso_done_off'))
+        break
+      case 'on':
+        parts.push(o.client_id ? $t('sso_done_on_client', { client: o.client_id }) : $t('sso_done_on'))
+        break
       case 'resync':
         parts.push(o.new_client ? $t('sso_done_resync_new', { client: o.client_id ?? '' }) : $t('sso_done_resync', { client: o.client_id ?? '' }))
         break
@@ -148,7 +158,8 @@
         break
     }
     if (o.restarted) parts.push($t('sso_done_restarted'))
-    else if (o.secret_changed || o.action === 'manual') parts.push($t('sso_done_next_start'))
+    else if (o.secret_changed || o.action === 'manual' || o.action === 'off' || o.action === 'on') parts.push($t('sso_done_next_start'))
+    if (o.warning) parts.push(o.warning)
     return parts.join(' ')
   }
 
@@ -224,6 +235,12 @@
   }
 
   const canProvision = $derived(view?.effective_mode === 'dcr')
+
+  function confirmText(row: OIDCAppRow, action: OIDCAction): string {
+    let text = $t(`sso_confirm_${action}`, { name: row.name })
+    if (action === 'off' && view?.mode === 'manual') text += ' ' + $t('sso_confirm_off_manual')
+    return text
+  }
 </script>
 
 <header class="head">
@@ -277,6 +294,12 @@
         <dt>{$t('sso_accounts')}</dt>
         <dd><a href={view.account_url} target="_blank" rel="noreferrer">{$t('sso_accounts_open')}</a></dd>
       {/if}
+      {#if view.sign_out_url}
+        <dt>{$t('sign_out')}</dt>
+        <!-- A plain top-level navigation: the sign-out is the gate's or the
+             provider's, and it ends their session with its own redirects. -->
+        <dd><a href={view.sign_out_url}>{$t('sso_sign_out_open')}</a></dd>
+      {/if}
     </dl>
     {#if view.mode !== 'none'}
       <div class="actions">
@@ -302,7 +325,9 @@
           <li class="app">
             <div class="top">
               <span class="aname">{row.name}</span>
-              {#if view.mode === 'none'}
+              {#if row.sso_off}
+                <span class="tag off">{$t('sso_app_off')}</span>
+              {:else if view.mode === 'none'}
                 <span class="tag off">{$t('sso_app_no_sso')}</span>
               {:else if row.incident}
                 <span class="tag bad">{$t('sso_app_failing')}</span>
@@ -319,7 +344,8 @@
                 <div><dt>{$t('sso_last_sync')}</dt><dd>{when(row.last_sync)}</dd></div>
               {/if}
             </dl>
-            {#if row.problem}<p class="warn">{row.problem}</p>{/if}
+            {#if row.problem && !row.sso_off}<p class="warn">{row.problem}</p>{/if}
+            {#if row.stale_client}<p class="warn">{$t('sso_stale')}</p>{/if}
             {#if row.incident}
               <div class="incident">
                 <strong>{row.incident.title}</strong>
@@ -329,24 +355,33 @@
 
             {#if confirming?.id === row.id}
               <div class="confirm" role="alertdialog" aria-label={$t(`sso_action_${confirming.action}`)}>
-                <p>{$t(`sso_confirm_${confirming.action}`, { name: row.name })}</p>
+                <p>{confirmText(row, confirming.action)}</p>
                 <div class="actions">
-                  <button class={confirming.action === 'resync' ? 'go' : 'danger'} onclick={() => confirming && runAction(row, confirming.action)}>
+                  <button class={confirming.action === 'resync' || confirming.action === 'on' ? 'go' : 'danger'} onclick={() => confirming && runAction(row, confirming.action)}>
                     {$t(`sso_action_${confirming.action}`)}
                   </button>
                   <button class="ghost" onclick={() => (confirming = null)}>{$t('cancel')}</button>
                 </div>
               </div>
             {:else}
+              <div class="switch">
+                <span>{$t('sso')}:</span>
+                <strong class:on={!row.sso_off}>{row.sso_off ? $t('sso_switch_off') : $t('sso_switch_on')}</strong>
+                {#if row.sso_off}
+                  <button class="ghost" disabled={!!running} onclick={() => (confirming = { id: row.id, action: 'on' })}>{$t('sso_action_on')}</button>
+                {:else}
+                  <button class="ghost dangerous" disabled={!!running} onclick={() => (confirming = { id: row.id, action: 'off' })}>{$t('sso_action_off')}</button>
+                {/if}
+              </div>
               <div class="actions">
-                {#if canProvision}
+                {#if canProvision && !row.sso_off}
                   <button class="ghost" disabled={!!running} onclick={() => (confirming = { id: row.id, action: 'resync' })}>{$t('sso_action_resync')}</button>
                   <button class="ghost" disabled={!!running || !row.registered} onclick={() => (confirming = { id: row.id, action: 'rotate' })}>{$t('sso_action_rotate')}</button>
                 {/if}
-                {#if view.mode === 'manual'}
+                {#if view.mode === 'manual' && !row.sso_off}
                   <button class="ghost" disabled={!!running} onclick={() => openManual(row)}>{$t('sso_manual_open')}</button>
                 {/if}
-                {#if row.registered}
+                {#if row.stale_client}
                   <button class="ghost dangerous" disabled={!!running} onclick={() => (confirming = { id: row.id, action: 'remove' })}>{$t('sso_action_remove')}</button>
                 {/if}
                 {#if running === row.id}<span class="note">{$t('sso_running')}</span>{/if}
@@ -443,6 +478,11 @@
       <label class="inline">
         <span>{$t('sso_accounts_url')}</span>
         <input bind:value={draft.account_url} placeholder="https://accounts.example.com" spellcheck="false" autocapitalize="off" />
+      </label>
+      <label class="inline">
+        <span>{$t('sso_sign_out_url')}</span>
+        <input bind:value={draft.sign_out_url} placeholder="/logout" spellcheck="false" autocapitalize="off" />
+        <span class="fhint">{$t('sso_sign_out_url_hint')}</span>
       </label>
       {#if !managedBy}
         <div class="actions">
@@ -611,6 +651,24 @@
     white-space: pre-wrap;
     font-family: inherit;
     color: var(--grey-600);
+  }
+  .switch {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    font-size: 0.85rem;
+    color: var(--grey-600);
+  }
+  .switch strong {
+    color: var(--grey-800);
+  }
+  .switch strong.on {
+    color: var(--green, #2e7d32);
+  }
+  .fhint {
+    font-size: 0.72rem;
+    line-height: 1.4;
   }
   .confirm {
     background: hsla(208, 16%, 96%, 1);
