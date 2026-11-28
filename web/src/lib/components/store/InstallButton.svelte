@@ -327,6 +327,7 @@
        whose button sits against the card's right edge. */
     left: 0;
     min-width: 15rem;
+    max-width: calc(100vw - 2rem);
     padding: 0.3rem;
     border-radius: 0.6rem;
     background: #fff;

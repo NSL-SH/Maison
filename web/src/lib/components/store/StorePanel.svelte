@@ -362,6 +362,7 @@
 
   .toolbar {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 0.6rem;
     margin: 0.25rem 0 1.5rem;
@@ -441,7 +442,9 @@
   }
   .hero {
     flex: 0 0 calc(33.333% - 1rem);
-    min-width: 300px;
+    /* 300px, but never wider than a phone's panel: a hero wider than the row
+       pushes the snap point off-screen and the carousel never lines up. */
+    min-width: min(300px, 85%);
     scroll-snap-align: start;
     cursor: pointer;
   }
@@ -491,6 +494,59 @@
     }
     .hero {
       flex-basis: 85%;
+    }
+  }
+  /* Phone: the store takes the whole screen instead of floating as a modal, and
+     the toolbar stacks — search on its own full-width row, the filters sharing
+     the next one, the count and the settings link below them. */
+  @media (max-width: 640px) {
+    .backdrop {
+      place-items: stretch;
+    }
+    .panel {
+      width: 100vw;
+      height: 100vh;
+      height: 100dvh;
+      border-radius: 0;
+    }
+    .head {
+      padding: 0.75rem 1rem;
+    }
+    .close {
+      width: 2.25rem;
+      height: 2.25rem;
+      font-size: 1rem;
+    }
+    .body {
+      padding: 0.75rem 1rem 1.5rem;
+    }
+    .toolbar {
+      top: -0.75rem;
+      gap: 0.5rem;
+      margin-bottom: 1rem;
+    }
+    .search {
+      order: -1;
+      flex: 1 1 100%;
+      width: auto;
+      max-width: none;
+      height: 2.5rem;
+      font-size: 1rem; /* under 16px, iOS Safari zooms the page on focus */
+    }
+    select {
+      flex: 1 1 calc(50% - 0.25rem);
+      min-width: 0;
+      height: 2.5rem;
+      font-size: 1rem;
+    }
+    .spacer {
+      display: none;
+    }
+    .count-all {
+      margin-right: auto;
+    }
+    .featured-row {
+      gap: 1rem;
     }
   }
   .app-item {

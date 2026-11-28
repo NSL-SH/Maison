@@ -396,7 +396,8 @@
   }
   .info {
     display: flex;
-    gap: 3rem;
+    flex-wrap: wrap;
+    gap: 1rem 3rem;
     padding: 0.5rem 0 1.25rem;
     border-bottom: 1px solid #cfcfcf;
   }
@@ -425,7 +426,7 @@
   }
   .shots img {
     flex: 0 0 calc(33.333% - 1rem);
-    min-width: 280px;
+    min-width: min(280px, 85%);
     aspect-ratio: 16 / 9;
     object-fit: cover;
     border-radius: 8px;
@@ -435,6 +436,52 @@
     color: #3a444d;
     font-size: 0.875rem;
     line-height: 1.5rem;
+    /* Store-written markdown: a bare URL or a long token must wrap, not widen
+       the page. */
+    overflow-wrap: anywhere;
+    min-width: 0;
+  }
+  .markdown :global(img) {
+    max-width: 100%;
+    height: auto;
+  }
+  .markdown :global(pre) {
+    overflow-x: auto;
+  }
+  .markdown :global(table) {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+  /* Phone: a smaller icon beside the title, and the facts strip as a two-column
+     list instead of one row that runs off the right edge. */
+  @media (max-width: 640px) {
+    .app-header {
+      gap: 1rem;
+      align-items: flex-start;
+    }
+    .plate {
+      width: 72px;
+      height: 72px;
+    }
+    h1 {
+      font-size: 1.25rem;
+    }
+    .info {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.9rem 1rem;
+    }
+    .item {
+      text-align: left;
+      min-width: 0;
+    }
+    .value {
+      overflow-wrap: anywhere;
+    }
+    .shots {
+      gap: 1rem;
+    }
   }
   .markdown :global(h3),
   .markdown :global(h4),
