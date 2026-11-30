@@ -24,6 +24,7 @@
     type RoutingView,
   } from '../../stores/settings'
   import { t } from '../../i18n'
+  import ManagedNotice from './ManagedNotice.svelte'
 
   type LabelRow = { key: string; value: string }
   type DomainDraft = { name: string; domain: string; labels: LabelRow[] }
@@ -207,12 +208,12 @@
     <p class="note">{$t('loading')}</p>
   {:else}
     {#if managedBy}
-      <p class="hint">{$t('settings_managed_by', { owner: managedBy })}</p>
+      <ManagedNotice owner={managedBy} />
     {:else if !view?.setting}
       <p class="hint">{$t('routing_default')}</p>
     {/if}
 
-    <fieldset class="lock" disabled={!!managedBy}>
+    <fieldset class="lock" class:managed={!!managedBy} disabled={!!managedBy}>
       <div class="modes" role="radiogroup" aria-label={$t('routing_renderer')}>
         {#each RENDERERS as r (r)}
           <label class="mode" class:on={draft.renderer === r}>

@@ -90,7 +90,10 @@ body.modal-open .glass {
     background var(--dur-fast) var(--ease-ios),
     box-shadow var(--dur-fast) var(--ease-ios);
 }
-.segmented > button:hover:not(.active) {
+.segmented > button:disabled {
+  cursor: not-allowed;
+}
+.segmented > button:hover:not(.active):not(:disabled) {
   background: rgb(118 118 128 / 0.12);
 }
 .segmented > button.active {
@@ -140,6 +143,18 @@ body.modal-open .glass {
 button {
   font-family: inherit;
   cursor: pointer;
+}
+
+/* Controls of a setting the deployment manages (see ManagedNotice.svelte): greyed
+   and visibly not clickable, so a locked card does not read as a broken one. Only
+   for "managed", not for a save in flight, which would flash the card grey. */
+.managed {
+  opacity: 0.55;
+  filter: grayscale(1);
+}
+.managed :is(button, input, select, textarea, label):disabled,
+.managed label:has(:disabled) {
+  cursor: not-allowed;
 }
 
 .one-line {

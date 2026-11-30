@@ -37,6 +37,7 @@
     type OIDCView,
   } from '../../stores/settings'
   import { t } from '../../i18n'
+  import ManagedNotice from './ManagedNotice.svelte'
 
   let view = $state<OIDCView | null>(null)
   let loading = $state(true)
@@ -432,11 +433,11 @@
   <section class="card">
     <h4>{$t('sso_provider')}</h4>
     {#if managedBy}
-      <p class="hint">{$t('settings_managed_by', { owner: managedBy })}</p>
+      <ManagedNotice owner={managedBy} />
     {:else}
       <p class="hint">{$t('sso_provider_hint')}</p>
     {/if}
-    <fieldset class="lock" disabled={!!managedBy || saving}>
+    <fieldset class="lock" class:managed={!!managedBy} disabled={!!managedBy || saving}>
       <div class="modes" role="radiogroup" aria-label={$t('sso_mode')}>
         {#each MODES as m (m)}
           <label class="mode" class:on={draft.mode === m}>

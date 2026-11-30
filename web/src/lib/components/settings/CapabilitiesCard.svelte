@@ -11,6 +11,7 @@
   import { fetchCapabilities, saveCapabilities, type CapabilitiesView } from '../../stores/store'
   import { requirementName, formatSize } from '../../requirements'
   import { t } from '../../i18n'
+  import ManagedNotice from './ManagedNotice.svelte'
 
   let view = $state<CapabilitiesView | null>(null)
   let busy = $state(false)
@@ -62,10 +63,10 @@
     </dl>
 
     {#if view.managedBy}
-      <p class="hint">{$t('settings_managed_by', { owner: view.managedBy })}</p>
+      <ManagedNotice owner={view.managedBy} />
     {/if}
 
-    <fieldset class="lock" disabled={!!view.managedBy || busy}>
+    <fieldset class="lock" class:managed={!!view.managedBy} disabled={!!view.managedBy || busy}>
       <ul class="rows">
         {#each view.capabilities as c (c.name)}
           <li class="row">

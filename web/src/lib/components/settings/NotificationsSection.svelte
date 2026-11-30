@@ -11,6 +11,7 @@
    * page and the badge are the surface that cannot silently fail.
    */
   import { t } from '../../i18n'
+  import ManagedNotice from './ManagedNotice.svelte'
   import { settings, isStoredSecret } from '../../stores/settings'
   import {
     incidents,
@@ -168,9 +169,10 @@
     <p class="warn">{$t('notifications_mail_unconfigured')}</p>
   {/if}
   {#if smtpOwner}
-    <p class="hint">{$t('settings_managed_by', { owner: smtpOwner })}</p>
+    <ManagedNotice owner={smtpOwner} />
   {/if}
 
+  <div class="smtp-fields" class:managed={!!smtpOwner}>
   <label class="row">
     <span>{$t('notifications_smtp_host')}</span>
     <input
@@ -222,6 +224,7 @@
     <span>{$t('notifications_smtp_from')}</span>
     <input value={smtp.from ?? ''} disabled={busy || !!smtpOwner} oninput={(e) => setSmtp({ from: e.currentTarget.value })} />
   </label>
+  </div>
   {#if !smtpOwner}<p class="hint">{$t('notifications_smtp_inherit_hint')}</p>{/if}
 
   <div class="actions">
