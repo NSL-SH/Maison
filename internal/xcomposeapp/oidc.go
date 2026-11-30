@@ -8,8 +8,8 @@ import (
 )
 
 // OIDC is an app's request for an OpenID Connect client of its own, for an app that
-// speaks OIDC natively (Immich, Nextcloud's user_oidc, Grafana…) rather than through
-// an AppShield gate. Declaring it is what makes Maison provision one: on a box whose
+// speaks OIDC natively (Immich, Nextcloud's user_oidc, Grafana…) or sits behind an
+// AppShield 5 gate, which is an ordinary OIDC client (docs/app-env.md). Declaring it is what makes Maison provision one: on a box whose
 // deployment offers single sign-on (the managed `oidc` setting, docs/config.md),
 // every up registers or updates the client and writes the standard OIDC_ISSUER_URL,
 // OIDC_CLIENT_ID and OIDC_CLIENT_SECRET into the app's .env. See internal/oidcprov.

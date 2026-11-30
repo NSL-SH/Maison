@@ -198,9 +198,10 @@ on every start, before `files` and steps render, so a listing writes
 
 The lists are for an app's allow-lists of its own addresses — CORS and CSRF origins,
 trusted hosts — so a domain added to the setting reaches them on the next start
-(`CSRF_TRUSTED_ORIGINS: ${APP_URLS}`). `APP_HOST_SUFFIXES` is what an AppShield gate's
-`REDIRECT_HOST_SUFFIXES` takes; it only covers domains written `{name}-<suffix>`, and
-its first entry is the primary domain's, which the gate derives its OAuth issuer from.
+(`CSRF_TRUSTED_ORIGINS: ${APP_URLS}`). `APP_HOST_SUFFIXES` is what an AppShield 4.x gate's
+`REDIRECT_HOST_SUFFIXES` took; it only covers domains written `{name}-<suffix>`, and
+its first entry is the primary domain's. AppShield 5 removed that setting: a gate reads
+`PUBLIC_URL: ${APP_URLS}`.
 
 `APP_URL` is an **origin**: `scheme://host[:port]`, no path and no trailing slash, and
 the scheme's default port left out. Append a path to it (`${APP_URL}/seafhttp`). The

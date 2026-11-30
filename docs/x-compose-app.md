@@ -115,7 +115,7 @@ with **every** field below set once, to show what a fully loaded block looks lik
 | **`secrets`** | map | no | Values **generated once** and ensured in the app's `.env`. See [Secrets and variables](#secrets-and-variables). |
 | **`variables`** | map | no | Templates ensured in the app's `.env` on **every** up. See [Secrets and variables](#secrets-and-variables). |
 | **`credentials`** | object[] | no | The app's **initial logins**, shown to the operator the first time the app is opened. See [Credentials](#credentials). | — (a CasaOS app gets no credentials dialog) |
-| **`oidc`** | object | no | `{ callbacks, post_logout?, backchannel_logout?, scopes? }`, **paths only**. Asks for an OpenID Connect client of the app's own, for an app with **native** OIDC (not one behind an AppShield gate). On a box whose deployment offers SSO, Maison registers it and writes `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` and `OIDC_DISCOVERY_URL` into the app's `.env`. See [OIDC](#oidc). | — |
+| **`oidc`** | object | no | `{ callbacks, post_logout?, backchannel_logout?, scopes? }`, **paths only**. Asks for an OpenID Connect client of the app's own, for an app with **native** OIDC or an **AppShield 5 gate** in front of it. On a box whose deployment offers SSO, Maison registers it and writes `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` and `OIDC_DISCOVERY_URL` into the app's `.env`. See [OIDC](#oidc). | — |
 | **`files`** | object[] | no | Individual files Maison writes — the escape hatch beside the [seed tree](#the-seed-tree). See [Files](#files). |
 | **`steps`** | object[] | no | [Script entries](#the-script-entry) run around the app's stack on every up, and after an unclean stop of the server: `{ name, at: setup\|started\|unclean-boot, run: once\|always }` plus `script` or `file`. See [Steps](#steps). | `pre-install-cmd` → a `setup` step, `post-install-cmd` → a `started` step, both `run: once` |
 | **`lifecycle`** | object | no | `{ stoppable, uninstallable, updatable }`, all default `true` — whether Maison may stop, uninstall or update the app. See [Lifecycle](#lifecycle-what-the-operator-may-do-to-the-app). | — |
@@ -721,7 +721,7 @@ x-compose-app:
 - An override's `credentials` **replaces** the store's list as a whole.
 - `prompt: false` says the entry isn't needed on the first click **because the box
   has single sign-on**: an AppShield gate's fallback password. On such a box (its
-  `.env.app` sets `OIDC_REGISTRAR_URL` or `OIDC_ISSUER_URL`, see
+  managed `oidc` setting is on, or its `.env.app` sets `OIDC_REGISTRAR_URL` or `OIDC_ISSUER_URL`, see
   [app-env.md](./app-env.md#single-sign-on-for-gated-apps)), the entry is kept out of
   the first-click dialog and shown only from the tile menu's **Credentials**. When
   every entry says `prompt: false`, the tile then opens the app directly. On a box
@@ -912,7 +912,9 @@ to make the next up register a new client.
   what makes the switch work. See [`config.md`](./config.md#the-sso-settings-page).
 
 Do not declare `OIDC_*` under `variables` or `secrets` beside `oidc` (`maison lint`
-refuses it), and do not declare `oidc` on an app behind an AppShield gate: the gate
+refuses it). An app behind an AppShield 5 gate declares `oidc` with the gate's paths
+(`/AppShield/sso/callback`, `/AppShield/logged-out`, `/AppShield/sso/backchannel-logout`)
+and passes the variables through to the gate; one behind a 4.x gate declares nothing and
 gets its SSO from `.env.app` ([`app-env.md`](./app-env.md#single-sign-on-for-gated-apps)).
 The block does not raise `schema_version`: an older build ignores it and the app
 installs without SSO. `maison lint` also reports a path that is not one (a URL, `..`,

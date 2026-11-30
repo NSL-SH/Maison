@@ -222,8 +222,8 @@ type App struct {
 	Credentials []Credential `yaml:"credentials,omitempty"`
 
 	// OIDC asks for an OpenID Connect client of the app's own, provisioned by
-	// Maison when the deployment offers single sign-on. Only an app with native
-	// OIDC declares it; one behind an AppShield gate does not. See oidc.go.
+	// Maison when the deployment offers single sign-on. An app with native OIDC
+	// declares it, and so does one behind an AppShield 5 gate. See oidc.go.
 	OIDC *OIDC `yaml:"oidc,omitempty"`
 
 	// Problems are the declarations Parse refused and dropped: user-facing strings

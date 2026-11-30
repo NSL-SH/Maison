@@ -124,7 +124,8 @@ docker exec -i maison-app maison settings set onboarding --owner yundera \
 ## Single sign-on for native OIDC apps
 
 An app that declares an [`oidc` block](./x-compose-app.md#oidc) gets an OpenID Connect
-client of its own at the provider this setting names. Maison speaks only standards, so
+client of its own at the provider this setting names: a native OIDC app, and an app behind
+an AppShield 5 gate alike ([`app-env.md`](./app-env.md#single-sign-on-for-gated-apps)). Maison speaks only standards, so
 any provider fits: Keycloak, Zitadel, or a front for Dex such as mesh-auth's.
 
 | Field | Meaning |
