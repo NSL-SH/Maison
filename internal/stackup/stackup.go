@@ -38,10 +38,11 @@ type Spec struct {
 	Files        []xcomposeapp.File
 	Steps        []xcomposeapp.Step
 	// OIDC is the app's request for a client of its own (see ensureOIDC), and
-	// MainHost the name its main service is reached at, for the back-channel
-	// logout URI.
+	// MainHost the name its main service is reached at and Hosts the names all its
+	// services are, for the back-channel logout URI.
 	OIDC     *xcomposeapp.OIDC
 	MainHost string
+	Hosts    []string
 }
 
 // Load resolves the lifecycle spec from an app's compose files, in the order
@@ -65,7 +66,7 @@ func Load(files []string) Spec {
 		spec.Inputs = ca.Inputs
 		if ca.OIDC != nil {
 			spec.OIDC = ca.OIDC
-			spec.MainHost = mainHost(fs, ca)
+			spec.MainHost, spec.Hosts = mainHost(fs, ca)
 		}
 	}
 	return spec

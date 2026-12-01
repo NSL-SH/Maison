@@ -144,6 +144,39 @@ func immich() App {
 	}
 }
 
+// A store app with a router in front of its AppShield gate: the router is the main
+// service, the gate is the container named after the app. The registrar accepts
+// only http://<client_id>/… for an internal back-channel URI, so the gate's name
+// must be the one sent.
+func TestBuildMetadataBackchannelPrefersTheContainerNamedAfterTheApp(t *testing.T) {
+	p := Provider{Mode: ModeDCR, Backchannel: BackchannelInternal}
+	a := App{
+		ID:    "ittools",
+		URLs:  []string{"https://ittools-box.example.com"},
+		Host:  "ittools-router",
+		Hosts: []string{"ittools", "ittools-backend", "ittools-router"},
+		Spec:  &xcomposeapp.OIDC{Callbacks: []string{"/AppShield/sso/callback"}, BackchannelLogout: "/AppShield/sso/backchannel-logout"},
+	}
+	m, err := BuildMetadata(p, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "http://ittools/AppShield/sso/backchannel-logout"; m.BackchannelLogoutURI != want {
+		t.Errorf("backchannel = %q, want %q", m.BackchannelLogoutURI, want)
+	}
+	// No container named after the app: the main service, as before.
+	a.Hosts = []string{"ittools-backend", "ittools-router"}
+	if m, _ := BuildMetadata(p, a); m.BackchannelLogoutURI != "http://ittools-router/AppShield/sso/backchannel-logout" {
+		t.Errorf("fallback backchannel = %q", m.BackchannelLogoutURI)
+	}
+	// The public form is unaffected.
+	p.Backchannel = BackchannelPublic
+	a.Hosts = []string{"ittools", "ittools-router"}
+	if m, _ := BuildMetadata(p, a); m.BackchannelLogoutURI != "https://ittools-box.example.com/AppShield/sso/backchannel-logout" {
+		t.Errorf("public backchannel = %q", m.BackchannelLogoutURI)
+	}
+}
+
 func dcr(f *fakeIdP) Provider {
 	return Provider{Mode: ModeDCR, RegistrationEndpoint: f.endpoint(), Issuer: "https://auth.box.example.com", Token: f.token, Backchannel: BackchannelInternal}
 }

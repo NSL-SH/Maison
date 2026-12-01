@@ -137,7 +137,7 @@ any provider fits: Keycloak, Zitadel, or a front for Dex such as mesh-auth's.
 | `token` | `dcr` only, required: the initial access token, sent as `Authorization: Bearer`. A secret reference. |
 | `account_url` | Optional, any mode: where the box's user accounts are managed (the provider's console, the deployment's account page). Settings › Single sign-on links to it. |
 | `sign_out_url` | Optional, any mode: where a user signs out of the box: an absolute `http(s)` URL, or a path on the dashboard's own origin starting with a single `/` (`/logout`, a gate's logout path). `//host`, a backslash, spaces and other schemes are refused. When set, the dashboard's menu and Settings › Single sign-on offer **Sign out**, a plain top-level link to it; unset, nothing is shown. Maison keeps no session of its own, so the URL is whatever ends the sign-in in front of it. |
-| `backchannel` | Where the provider reaches an app's `backchannel_logout` path: `internal` (`http://<container_name><path>`, the provider shares a network with the apps), `public` (`https://<APP_URL host><path>`) or `off` (the default; none registered). |
+| `backchannel` | Where the provider reaches an app's `backchannel_logout` path: `internal` (`http://<container_name><path>`: the container named after the app when it has one, else its main service; the provider shares a network with the apps), `public` (`https://<APP_URL host><path>`) or `off` (the default; none registered). |
 
 In mode `dcr`, on an app's up:
 

@@ -3,6 +3,7 @@ package stackup
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/yundera/maison/internal/appenv"
@@ -163,6 +164,47 @@ x-compose-app:
 	want := []xcomposeapp.Folder{{Path: "/DATA/AppData/app/data", Recursive: true}}
 	if len(spec.Folders) != 1 || spec.Folders[0] != want[0] {
 		t.Fatalf("folders = %+v, want %+v", spec.Folders, want)
+	}
+}
+
+// An app with an oidc block reports its main service's host and every service's,
+// the way the store's router-fronted listings are laid out (IT Tools): the route
+// goes to the router, and the gate is the container named after the app.
+func TestLoadOIDCHosts(t *testing.T) {
+	dir := t.TempDir()
+	base := filepath.Join(dir, "docker-compose.yml")
+	if err := os.WriteFile(base, []byte(`
+name: ittools
+services:
+  ittools:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: ittools
+  ittools-backend:
+    image: corentinth/it-tools:2024.10.22-7ca5933
+    container_name: ittools-backend
+  ittools-router:
+    image: nginx:1.31.10-alpine
+    container_name: ittools-router
+x-compose-app:
+  main: ittools-router
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+  routes:
+    - { service: ittools-router, name: ittools, upstream-port: 80 }
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	spec := Load([]string{base})
+	if spec.OIDC == nil {
+		t.Fatal("oidc block not read")
+	}
+	if spec.MainHost != "ittools-router" {
+		t.Errorf("MainHost = %q, want ittools-router", spec.MainHost)
+	}
+	want := []string{"ittools", "ittools-backend", "ittools-router"}
+	if !reflect.DeepEqual(spec.Hosts, want) {
+		t.Errorf("Hosts = %v, want %v", spec.Hosts, want)
 	}
 }
 

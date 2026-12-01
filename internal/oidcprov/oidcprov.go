@@ -155,7 +155,25 @@ type App struct {
 	// Host is the name the app's main service is reached at on its networks (its
 	// container_name), for an internal back-channel logout URI.
 	Host string
-	Spec *xcomposeapp.OIDC
+	// Hosts are the names every one of the app's services is reached at. When one
+	// of them is the app's id, the internal back-channel logout URI uses it.
+	Hosts []string
+	Spec  *xcomposeapp.OIDC
+}
+
+// backchannelHost is where the provider reaches the app for back-channel logout:
+// the container named after the app's id when it has one, else its main service.
+// The id comes first because it is the only internal host the box's registrar
+// accepts (http://<client_id>/…), and because a store app that puts a router in
+// front of its AppShield gate names the gate, not the router, after the app: the
+// main service is then the router, and its registration would be refused.
+func (a App) backchannelHost() string {
+	for _, h := range a.Hosts {
+		if h != "" && h == a.ID {
+			return h
+		}
+	}
+	return a.Host
 }
 
 // State is what Maison remembers of a registration.
@@ -218,8 +236,8 @@ func BuildMetadata(p Provider, a App) (Metadata, error) {
 	if path := a.Spec.BackchannelLogout; path != "" {
 		switch p.Backchannel {
 		case BackchannelInternal:
-			if a.Host != "" {
-				m.BackchannelLogoutURI = "http://" + a.Host + path
+			if h := a.backchannelHost(); h != "" {
+				m.BackchannelLogoutURI = "http://" + h + path
 			}
 		case BackchannelPublic:
 			if u, err := url.Parse(origins[0]); err == nil && u.Host != "" {

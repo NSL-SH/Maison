@@ -61,10 +61,11 @@ func ensureOIDC(ctx context.Context, cfg config.Config, project, dir string, spe
 		prev = nil
 	}
 	app := oidcprov.App{
-		ID:   project,
-		URLs: oidcprov.SplitURLs(env["APP_URLS"]),
-		Host: spec.MainHost,
-		Spec: spec.OIDC,
+		ID:    project,
+		URLs:  oidcprov.SplitURLs(env["APP_URLS"]),
+		Host:  spec.MainHost,
+		Hosts: spec.Hosts,
+		Spec:  spec.OIDC,
 	}
 	r, err := oidcprov.Ensure(ctx, p, app, prev, prevSecret)
 	if err == nil && r.State != nil && (r.Changed || prev == nil) {
@@ -170,10 +171,11 @@ func oidcIncident(project string, err error) incident.Report {
 
 // mainHost is the host name the app's main service is reached at on its networks:
 // its container_name as the last compose file to set one says, else its service
-// name. "" when the files do not say which service is the main one.
-func mainHost(fs []*composefile.File, ca *xcomposeapp.App) string {
+// name. "" when the files do not say which service is the main one. hosts are the
+// names every service is reached at, merged the same way.
+func mainHost(fs []*composefile.File, ca *xcomposeapp.App) (host string, hosts []string) {
 	if len(fs) == 0 {
-		return ""
+		return "", nil
 	}
 	merged := &composefile.File{Services: map[string]composefile.Service{}}
 	for _, f := range fs {
@@ -185,8 +187,8 @@ func mainHost(fs []*composefile.File, ca *xcomposeapp.App) string {
 			merged.Services[name] = cur
 		}
 	}
-	_, host := merged.MainService(ca)
-	return host
+	_, host = merged.MainService(ca)
+	return host, merged.Hosts()
 }
 
 // OIDCIncidentID is the id of the app's single sign-on incident, for the SSO

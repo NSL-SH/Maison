@@ -47,17 +47,19 @@ func (r *Registry) OIDCInfo(id string) (OIDCInfo, error) {
 	raw, _ := os.ReadFile(filepath.Join(dir, ".env"))
 	env := envinject.EnvFileVars(raw)
 	info.ClientID = env[oidcprov.VarClientID]
-	host := ""
+	host, hosts := "", []string(nil)
 	if b, err := os.ReadFile(filepath.Join(dir, "docker-compose.yml")); err == nil {
 		if f, err := composefile.Parse(b); err == nil {
 			_, host = f.MainService(ca)
+			hosts = f.Hosts()
 		}
 	}
 	m, err := oidcprov.BuildMetadata(p, oidcprov.App{
-		ID:   id,
-		URLs: oidcprov.SplitURLs(env["APP_URLS"]),
-		Host: host,
-		Spec: ca.OIDC,
+		ID:    id,
+		URLs:  oidcprov.SplitURLs(env["APP_URLS"]),
+		Host:  host,
+		Hosts: hosts,
+		Spec:  ca.OIDC,
 	})
 	if err != nil {
 		info.Problem = err.Error()

@@ -216,9 +216,12 @@ So what the box offers decides how every gated app signs in:
 With both, the app's own client wins: Maison writes it after copying `.env.app` in. After
 an edit of `.env.app`, stop and start the gated apps (a restart does not re-read the env).
 
-Back-channel logout is POSTed to the app's main service (the service of its first web-UI
-route). That is the gate itself, or an app router in front of it, which then forwards
-`/AppShield/` to the gate.
+Back-channel logout is POSTed to the container named after the app (`http://<app id><path>`)
+when the app has one, else to its main service (the service of its first web-UI route).
+The store names the gate after the app, so that is the gate even when an app router sits
+in front of it and is the main service. The order matters with the mesh registrar: it
+accepts no other internal host than the client id, so registering `http://<app>-router/…`
+was refused and the app came up without SSO.
 
 `OIDC_REGISTRAR_URL` (`http://auth-registrar:9092`) is the AppShield 4.x way: the gate asked
 the mesh template's registrar for a client on its first login. AppShield 5 removed that mode

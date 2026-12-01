@@ -6,6 +6,7 @@ package composefile
 import (
 	"errors"
 	"os"
+	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -93,6 +94,25 @@ func (f *File) MainService(a *xcomposeapp.App) (service, host string) {
 		return service, svc.ContainerName
 	}
 	return service, service
+}
+
+// Hosts are the names the file's services are reached at by their siblings: each
+// one's container_name, or its service name when it sets none (or sets one only
+// compose can resolve), sorted.
+func (f *File) Hosts() []string {
+	if f == nil {
+		return nil
+	}
+	out := make([]string, 0, len(f.Services))
+	for name, svc := range f.Services {
+		if svc.ContainerName != "" && !strings.Contains(svc.ContainerName, "${") {
+			out = append(out, svc.ContainerName)
+		} else {
+			out = append(out, name)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // Exposed maps every service to the ports it lists under `expose:` — what route
