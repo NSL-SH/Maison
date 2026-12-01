@@ -135,8 +135,6 @@ export const KNOWN_KINDS = [
   'backup.paused',
   'backup.secret',
   'backup.secret-missing',
-  'backup.off',
-  'backup.destination-off',
   'disk.full',
   'app.unhealthy',
   'app.partial',

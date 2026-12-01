@@ -175,7 +175,7 @@ func (s *Server) approveEngine(ctx context.Context, id string, bind bool) error 
 		return err
 	}
 	log.Printf("backup: %s: approved %s", id, repo)
-	s.afterApprovalChange(ctx, p, id)
+	s.afterApprovalChange(p, id)
 	return nil
 }
 
@@ -199,18 +199,17 @@ func (s *Server) revokeEngine(ctx context.Context, id string) error {
 		return err
 	}
 	log.Printf("backup: %s: approval withdrawn", id)
-	s.afterApprovalChange(ctx, p, id)
+	s.afterApprovalChange(p, id)
 	return nil
 }
 
 // afterApprovalChange recomputes where backups go and closes or reopens the incident now
 // rather than at the next detector pass.
-func (s *Server) afterApprovalChange(ctx context.Context, p apps.Provider, id string) {
+func (s *Server) afterApprovalChange(p apps.Provider, id string) {
 	if inv, ok := p.(statusInvalidator); ok {
 		inv.Invalidate()
 	}
-	// A withdrawn approval stops that destination: reported like any switch-off.
-	s.applyBackupChange(ctx)
+	applyEngineSettings(s.engines, s.backupConf)
 	if s.backupSched != nil {
 		s.backupSched.Reload()
 	}

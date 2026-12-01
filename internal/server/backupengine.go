@@ -502,9 +502,10 @@ func (s *Server) handlePutBackupConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	// One path for both cases, mutating the set the rest of the process already holds:
 	// an explicit choice and a cleared one are the same question asked of the same
-	// object. See applyEngineSettings. It also raises backup.off / destination-off
-	// when this save stopped a destination (backupoff.go).
-	s.applyBackupChange(r.Context())
+	// object. See applyEngineSettings.
+	if s.engines != nil {
+		applyEngineSettings(s.engines, s.backupConf)
+	}
 	// A changed schedule must take effect without a restart.
 	if s.backupSched != nil {
 		s.backupSched.Reload()

@@ -218,6 +218,16 @@
     return commit({ engines })
   }
 
+  /** Whether switching id off would leave no destination receiving backups. The page
+   *  asks first in that case: one tick stops nightly backups, the backup taken before
+   *  each app update and the uninstall archive, and nothing else would say so until a
+   *  backup was needed. Switching off on purpose stays one confirmation away. */
+  function switchesOffLast(id: string): boolean {
+    const engines = status?.engines ?? []
+    const self = engines.find((e) => e.id === id)
+    return !!self?.enabled && !engines.some((e) => e.id !== id && e.enabled)
+  }
+
   /** Switches one engine on or off, freezing the switches that are currently in force.
    *
    *  A box that has never been configured runs on a fallback: whichever engine it was
@@ -969,7 +979,14 @@
     {:else if activeInfo?.approved}
       <p class="hint quiet">
         {$t('backup_approved_fact', { image: activeInfo.approved })}
-        <button class="ghost" onclick={() => setApproved(activeInfo.id, false)} disabled={approving}>
+        <button
+          class="ghost"
+          onclick={() => {
+            if (switchesOffLast(activeInfo.id) && !confirm($t('backup_confirm_last_off'))) return
+            setApproved(activeInfo.id, false)
+          }}
+          disabled={approving}
+        >
           {$t('backup_approve_revoke')}
         </button>
       </p>
@@ -1010,7 +1027,14 @@
           type="checkbox"
           checked={activeInfo.enabled}
           disabled={busy}
-          onchange={(e) => commitEnabled(activeInfo.id, e.currentTarget.checked)}
+          onchange={(e) => {
+            const box = e.currentTarget
+            if (!box.checked && switchesOffLast(activeInfo.id) && !confirm($t('backup_confirm_last_off'))) {
+              box.checked = true
+              return
+            }
+            commitEnabled(activeInfo.id, box.checked)
+          }}
         />
         {$t('backup_enabled_label')}
       </label>

@@ -110,8 +110,6 @@ what nobody is present for.
 | ID | Kind | Where |
 |---|---|---|
 | `backup.run` | `backup.failed` | `backup.Scheduler.reportOutcome`, every run |
-| `backup.off` | `backup.off` | `server.applyBackupChange`, when a change to backup settings (the Backups page, Enable/Disable, `maison backup approve`) leaves no destination receiving backups. Critical. The detail names who made the change, when, and from where (audit trail, backup.md). Cleared when a destination receives backups again, by the next change or the detector's pass |
-| `backup.destination-off:<engine>` | `backup.destination-off` | The same call, when one destination stops receiving backups while others still do. Warning. Closes after 24h, or when that destination is back |
 | `app.install:<app>` | `app.install` | `installer.StartInstall`, cleared by a later success |
 | `app.uninstall:<app>` | `app.uninstall` | `apps.Registry.StartUninstall`, cleared by a later success |
 | `app.hook:<app>` | `app.stackup` | `stackup.Up` (`.env` sync, started steps). The id keeps its historical name |

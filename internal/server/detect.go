@@ -360,7 +360,6 @@ func (s *Server) checkBackup(ctx context.Context) {
 	}
 
 	s.checkBackupDestinations(conf)
-	s.checkBackupOff(time.Now())
 
 	// A recovery or approval incident for an engine that has left the set entirely — its descriptor
 	// gone — has nothing left above to resolve it, so it is closed from the open set,
@@ -378,6 +377,15 @@ func (s *Server) checkBackup(ctx context.Context) {
 	// The bare ID one boxes carried before this became per-engine. Resolved once so an
 	// upgrade does not leave an incident nothing will ever clear.
 	s.incidents.Resolve("backup.engine")
+
+	// Maison 1.1.126–1.1.127 raised these when a settings change switched backups off.
+	// Removed (switching off is the owner's choice; the page asks before the last
+	// destination goes, and the audit log records who did it), so close any left open.
+	for _, inc := range s.incidents.Snapshot().Open {
+		if inc.Kind == "backup.off" || inc.Kind == "backup.destination-off" {
+			s.incidents.Resolve(inc.ID)
+		}
+	}
 }
 
 // checkBackupRecovery raises or resolves the "needs your key" incident for one engine,
