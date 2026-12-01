@@ -93,6 +93,15 @@ const (
 	// lost, but nothing is backed up there until a password is set. One per engine,
 	// "backup.secret-missing:<engine>".
 	KindBackupSecretMissing = "backup.secret-missing"
+	// KindBackupOff is a settings change that left no destination receiving backups:
+	// raised by the save itself, naming who made it, rather than waiting for the next
+	// nightly run to fail once per app. Critical; one per box, "backup.off". Open until a
+	// destination receives backups again, or the owner dismisses it.
+	KindBackupOff = "backup.off"
+	// KindBackupDestinationOff is one destination switched off while others still
+	// receive backups. A warning that closes after a day, because retiring a
+	// destination is often deliberate. One per engine, "backup.destination-off:<engine>".
+	KindBackupDestinationOff = "backup.destination-off"
 
 	KindDiskFull     = "disk.full"
 	KindDiskUnseen   = "disk.unseen"

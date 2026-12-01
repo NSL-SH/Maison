@@ -85,16 +85,7 @@ func (s *Server) recordSettingsChange(ctx context.Context, store string, before,
 	if len(changes) == 0 {
 		return
 	}
-	who := audit.From(ctx)
-	if who.RemoteAddr != "" && s.dx != nil {
-		lctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		name, err := s.dx.ContainerNameByIP(lctx, who.RemoteAddr)
-		cancel()
-		if err != nil {
-			log.Printf("audit: resolving %s to a container: %v", who.RemoteAddr, err)
-		}
-		who.Container = name
-	}
+	who := s.resolveContainer(audit.From(ctx))
 	log.Printf("audit: %s settings changed by %s: %s", store, who.Describe(), audit.Summary(changes))
 	if err := s.audit.Append(audit.Entry{At: time.Now().UTC(), Store: store, Who: who, Changes: changes}); err != nil {
 		log.Printf("audit: could not record the change in %s: %v", s.audit.Path(), err)

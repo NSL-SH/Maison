@@ -360,6 +360,7 @@ func (s *Server) checkBackup(ctx context.Context) {
 	}
 
 	s.checkBackupDestinations(conf)
+	s.checkBackupOff(time.Now())
 
 	// A recovery or approval incident for an engine that has left the set entirely — its descriptor
 	// gone — has nothing left above to resolve it, so it is closed from the open set,

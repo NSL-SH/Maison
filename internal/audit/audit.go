@@ -67,21 +67,9 @@ type Who struct {
 
 // Describe is the one-line "by whom, from where" used in the log line.
 func (w Who) Describe() string {
-	var by string
-	switch {
-	case w.Verified && w.User != "":
-		by = w.User
-		if w.Method != "" {
-			by += " (" + w.Method + ")"
-		}
-	case w.ClaimedUser != "":
-		by = "unverified claim " + w.ClaimedUser
-	case w.Source == SourceStartup || w.Source == SourceSystem:
-		by = "maison"
-	case w.Source == SourceAdmin:
-		by = "the maison CLI"
-	default:
-		by = "an unauthenticated caller"
+	by := w.Actor()
+	if w.Verified && w.Method != "" {
+		by += " (" + w.Method + ")"
 	}
 	from := w.Source
 	if w.RemoteAddr != "" {
@@ -91,6 +79,25 @@ func (w Who) Describe() string {
 		from += " (" + w.Container + ")"
 	}
 	return by + " via " + from
+}
+
+// Actor is who made the change, in a few words for a notification: the verified user,
+// an unverified claim marked as such, the CLI, or Maison itself.
+func (w Who) Actor() string {
+	switch {
+	case w.Verified && w.User != "":
+		return w.User
+	case w.ClaimedUser != "":
+		return "unverified claim " + w.ClaimedUser
+	case w.Source == SourceStartup || w.Source == SourceSystem:
+		return "maison"
+	case w.Source == SourceAdmin:
+		return "the maison CLI"
+	}
+	if w.Container != "" {
+		return "an unauthenticated caller (" + w.Container + ")"
+	}
+	return "an unauthenticated caller"
 }
 
 type ctxKey struct{}
