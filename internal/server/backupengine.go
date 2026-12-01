@@ -496,7 +496,7 @@ func (s *Server) handlePutBackupConfig(w http.ResponseWriter, r *http.Request) {
 	// A client still sending the per-trigger ticks is read as the one switch they
 	// became, and the ticks are not stored.
 	in = backupconfig.FoldTriggers(in)
-	if err := s.backupConf.Set(in); err != nil {
+	if err := s.backupConf.SetContext(r.Context(), in); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}

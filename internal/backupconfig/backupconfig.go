@@ -13,6 +13,7 @@
 package backupconfig
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -141,6 +142,19 @@ type Store struct {
 	path string
 	mu   sync.RWMutex
 	cur  Config
+	// onWrite, when set, is told about every successful write, with the document
+	// before and after it and the context the writer passed — which carries who asked
+	// (internal/audit). Called with the lock held, so in write order; it must not call
+	// back into the store.
+	onWrite func(ctx context.Context, before, after Config)
+}
+
+// OnWrite registers fn to be told about every write: the server's audit trail. Set it
+// before the store is shared.
+func (s *Store) OnWrite(fn func(ctx context.Context, before, after Config)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onWrite = fn
 }
 
 // New reads the file if it exists, and writes Defaults() there when it does not. A
@@ -223,14 +237,20 @@ func (s *Store) Get() Config {
 // cannot land their file writes in the opposite order to their in-memory updates,
 // and an interrupted write cannot leave a truncated file behind.
 func (s *Store) Set(c Config) error {
+	return s.SetContext(context.Background(), c)
+}
+
+// SetContext is Set, with ctx telling the audit trail who asked (audit.With).
+func (s *Store) SetContext(ctx context.Context, c Config) error {
 	c = sane(c)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.write(c)
+	return s.write(ctx, c)
 }
 
 // write persists c and makes it current. The caller holds s.mu.
-func (s *Store) write(c Config) error {
+func (s *Store) write(ctx context.Context, c Config) error {
+	before := s.cur
 	b, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return err
@@ -249,6 +269,9 @@ func (s *Store) write(c Config) error {
 		return err
 	}
 	s.cur = c
+	if s.onWrite != nil {
+		s.onWrite(ctx, before, c)
+	}
 	return nil
 }
 
@@ -258,6 +281,11 @@ func (s *Store) write(c Config) error {
 // another: Get-then-Set would let a PUT from the settings page land between the two
 // and be overwritten with the copy fn started from.
 func (s *Store) Update(fn func(*Config)) error {
+	return s.UpdateContext(context.Background(), fn)
+}
+
+// UpdateContext is Update, with ctx telling the audit trail who asked (audit.With).
+func (s *Store) UpdateContext(ctx context.Context, fn func(*Config)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c := s.cur
@@ -267,7 +295,7 @@ func (s *Store) Update(fn func(*Config)) error {
 		c.Engines[id] = es
 	}
 	fn(&c)
-	return s.write(sane(c))
+	return s.write(ctx, sane(c))
 }
 
 // PreserveOwned copies onto next the fields only Maison's own routes may write — the

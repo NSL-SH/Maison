@@ -68,6 +68,8 @@ func (s *Server) startAdmin(path string) {
 
 func (s *Server) adminRouter() http.Handler {
 	r := chi.NewRouter()
+	// Attributes every write made through the socket to the maison CLI (audit.go).
+	r.Use(s.adminWho)
 	r.Get("/settings", s.handleAdminGetSettings)
 	r.Put("/settings/{name}", s.handleAdminManage)
 	r.Delete("/settings/{name}", s.handleAdminRelease)

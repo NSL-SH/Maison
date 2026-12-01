@@ -1399,6 +1399,36 @@ The store app is for boxes **without** a platform-provisioned kopia. Maison refu
 install over a folder whose compose declares `lifecycle.uninstallable: false` — the managed
 PCS's own kopia stack — rather than letting the two overwrite each other every night.
 
+## Audit trail of settings changes
+
+Every write to `backup.json` that changes something appends one JSON line to
+`<state dir>/audit.jsonl` (in the same state directory as `backup.json`, so it survives a
+recreate of the container) and logs an `audit:` line in `maison-app`. Writes come from these
+routes: the settings page (`PUT /api/backup/config`), Enable/Disable on a destination, `maison
+backup approve` over the admin socket, and Maison's own startup steps (seeding approvals,
+adopting the legacy `smtp` block). They are all recorded, because they all go through
+`backupconfig.Store`.
+
+Each entry has:
+
+- `at`: the time of the write.
+- `store`: which settings file was written (`backup`).
+- `who`:
+  - `source` is `http`, `admin-socket`, `startup` or `system`, and `route` is the request
+    or the startup step.
+  - The identity from the gate's signed assertion (`verified: true`, `user`, `email`,
+    `groups`, `method`).
+  - With no gate key, only an unverified `claimed_user` taken from `Remote-User`.
+  - The peer's `remote_addr`, and the `container` that address belongs to, looked up in
+    Docker at write time.
+  - `forwarded_for`, `user_agent`, `origin` and `referer`, as received.
+- `changes`: the changed fields by dotted JSON path, before and after. A field whose name
+  looks secret is recorded as `(redacted)`.
+
+A save that changes nothing is not recorded. The file is rotated by size, never by age
+(4 MiB, plus four rotated files), and is `0600`. Code: `internal/audit`,
+`internal/server/audit.go`.
+
 ## Not yet decided
 - **Whether the engine container drops to `--network none` for a filesystem repository.**
   It gets that isolation today only as a side effect of running one-shot, which

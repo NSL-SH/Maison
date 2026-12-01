@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/yundera/maison/internal/apps"
+	"github.com/yundera/maison/internal/audit"
 	"github.com/yundera/maison/internal/backup"
 	"github.com/yundera/maison/internal/backup/adapter"
 	"github.com/yundera/maison/internal/backupconfig"
@@ -65,7 +66,8 @@ func seedApprovals(store *backupconfig.Store, found []adapter.Descriptor) {
 	if store == nil || store.Get().ApprovalsSeeded {
 		return
 	}
-	err := store.Update(func(c *backupconfig.Config) {
+	startup := audit.With(context.Background(), audit.Who{Source: audit.SourceStartup, Route: "seed engine approvals"})
+	err := store.UpdateContext(startup, func(c *backupconfig.Config) {
 		for _, d := range found {
 			es := c.Engines[d.EngineID]
 			es.Approved = adapter.ImageRepo(d.Image)
@@ -165,7 +167,7 @@ func (s *Server) approveEngine(ctx context.Context, id string, bind bool) error 
 	if s.backupConf.Get().Approved(id) == repo {
 		return nil
 	}
-	if err := s.backupConf.Update(func(c *backupconfig.Config) {
+	if err := s.backupConf.UpdateContext(ctx, func(c *backupconfig.Config) {
 		es := c.Engines[id]
 		es.Approved = repo
 		c.Engines[id] = es
@@ -178,7 +180,7 @@ func (s *Server) approveEngine(ctx context.Context, id string, bind bool) error 
 }
 
 // revokeEngine withdraws an approval. The engine stays listed and stops running.
-func (s *Server) revokeEngine(id string) error {
+func (s *Server) revokeEngine(ctx context.Context, id string) error {
 	if s.engines == nil || s.backupConf == nil {
 		return errors.New("backups unavailable")
 	}
@@ -189,7 +191,7 @@ func (s *Server) revokeEngine(id string) error {
 	if _, ok := p.(gatedEngine); !ok {
 		return fmt.Errorf("%w: the local engine cannot be disabled", errBinding)
 	}
-	if err := s.backupConf.Update(func(c *backupconfig.Config) {
+	if err := s.backupConf.UpdateContext(ctx, func(c *backupconfig.Config) {
 		es := c.Engines[id]
 		es.Approved = ""
 		c.Engines[id] = es
@@ -243,7 +245,7 @@ func (s *Server) handleApproveEngine(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleRevokeEngine(w http.ResponseWriter, r *http.Request) {
-	if err := s.revokeEngine(chi.URLParam(r, "id")); err != nil {
+	if err := s.revokeEngine(r.Context(), chi.URLParam(r, "id")); err != nil {
 		writeApprovalError(w, err)
 		return
 	}

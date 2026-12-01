@@ -21,6 +21,7 @@ import (
 	"github.com/yundera/maison/internal/apps"
 	"github.com/yundera/maison/internal/appstats"
 	"github.com/yundera/maison/internal/appstore"
+	"github.com/yundera/maison/internal/audit"
 	"github.com/yundera/maison/internal/backup"
 	"github.com/yundera/maison/internal/backupconfig"
 	"github.com/yundera/maison/internal/bench"
@@ -116,6 +117,9 @@ type Server struct {
 	// (requireGate). Without a key it is off, and the API is open to whatever can
 	// reach the port, as it was before the key existed.
 	gateAuth gateauth.Verifier
+
+	// audit is the durable record of settings writes (audit.go, internal/audit).
+	audit *audit.Log
 }
 
 // New builds the root HTTP handler. A nil-Docker environment still serves the
@@ -265,6 +269,10 @@ func New(cfg config.Config, uiFS fs.FS) http.Handler {
 	// Backup engines. Built after the registry so the registry can be handed the set,
 	// and before the store so the schedule is running by the time anything else is.
 	s.backupConf = backupconfig.New(filepath.Join(cfg.StateDir(), "backup.json"))
+	// Every write to it, from any route, is recorded: who, when, from where, what
+	// changed (audit.go).
+	s.audit = audit.Open(filepath.Join(cfg.StateDir(), "audit.jsonl"))
+	s.backupConf.OnWrite(s.auditBackupWrite)
 	s.engines = buildEngines(cfg, s.backupConf)
 	if s.apps != nil {
 		// Writes follow the selected engine; reads dispatch on where a backup actually
@@ -294,7 +302,8 @@ func New(cfg config.Config, uiFS fs.FS) http.Handler {
 	// A box upgraded across that move still has its relay under backup.json's `smtp`
 	// key; carry it over once, then clear it. See adoptLegacySMTP.
 	if conf := s.backupConf.Get(); adoptLegacySMTP(s.settings, &conf) {
-		if err := s.backupConf.Set(conf); err != nil {
+		startup := audit.With(context.Background(), audit.Who{Source: audit.SourceStartup, Route: "adopt legacy smtp"})
+		if err := s.backupConf.SetContext(startup, conf); err != nil {
 			log.Printf("backup: clearing the adopted mail configuration: %v", err)
 		}
 	}
@@ -785,13 +794,17 @@ func (s *Server) authedRequest(r *http.Request) bool {
 //   - the SPA's files and the PWA surface carry no state.
 func (s *Server) requireGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var id *gateauth.Identity
 		if s.gateAuth.Enabled() {
-			if _, err := s.gateAuth.Identify(r); err != nil {
+			got, err := s.gateAuth.Identify(r)
+			if err != nil {
 				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthenticated: sign in through the dashboard's address"})
 				return
 			}
+			id = &got
 		}
-		next.ServeHTTP(w, r)
+		// Who is asking, for the audit trail of any setting this request writes.
+		next.ServeHTTP(w, r.WithContext(audit.With(r.Context(), httpWho(r, id))))
 	})
 }
 
