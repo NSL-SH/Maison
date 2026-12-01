@@ -132,3 +132,24 @@ func TestOIDCSignOutURL(t *testing.T) {
 		t.Fatal("Manage accepted a protocol-relative sign_out_url")
 	}
 }
+
+func TestManagedOIDCInternalIssuer(t *testing.T) {
+	s := newStore(t)
+	raw := json.RawMessage(`{"mode":"dcr","registration_endpoint":"http://auth-registrar-dcr:9093/oidc/register","issuer":"https://auth.box.example.com","internal_issuer":" http://dex:5556/ ","token":"${secret:t}"}`)
+	if err := s.Manage("oidc", "mesh", raw, hasAll); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Get().OIDC.InternalIssuer; got != "http://dex:5556" {
+		t.Fatalf("internal_issuer = %q", got)
+	}
+	bad := json.RawMessage(`{"mode":"manual","issuer":"https://idp.example.com","internal_issuer":"dex:5556"}`)
+	if err := s.Manage("oidc", "mesh", bad, hasAll); err == nil {
+		t.Fatal("a non-URL internal_issuer was accepted")
+	}
+	if err := s.Manage("oidc", "mesh", json.RawMessage(`{"mode":"none","internal_issuer":"http://dex:5556"}`), hasAll); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Get().OIDC.InternalIssuer; got != "" {
+		t.Fatalf("mode none kept internal_issuer %q", got)
+	}
+}

@@ -86,6 +86,13 @@ func ensureOIDC(ctx context.Context, cfg config.Config, project, dir string, spe
 		}
 		err = envinject.EnsureVars(envPath, vars)
 	}
+	if err == nil && p.InternalIssuer == "" && env[oidcprov.VarInternalIssuer] != "" &&
+		appenv.Load(cfg)[oidcprov.VarInternalIssuer] == "" {
+		// The provider has no internal address (any more): one left from before
+		// would send the app's back channel to a provider it no longer uses. One the
+		// deployment hands every app through .env.app is not Maison's to remove.
+		err = envinject.RemoveVars(envPath, oidcprov.VarInternalIssuer)
+	}
 	if err != nil {
 		log.Printf("%s: oidc: %v", project, err)
 		cfg.ReportIncident(oidcIncident(project, err))
@@ -95,6 +102,11 @@ func ensureOIDC(ctx context.Context, cfg config.Config, project, dir string, spe
 	cfg.ResolveIncident(id)
 }
 
+// ownedVars are the variables Maison writes for an oidc block: the four every
+// provisioned app gets (oidcprov.Vars), and the provider's internal issuer when it
+// has one.
+var ownedVars = append(append([]string(nil), oidcprov.Vars...), oidcprov.VarInternalIssuer)
+
 // stripOIDC removes the single sign-on variables from the app's .env (OIDCOffKeys).
 func stripOIDC(cfg config.Config, project, envPath string) {
 	if err := envinject.RemoveVars(envPath, OIDCOffKeys(cfg)...); err != nil {
@@ -103,12 +115,12 @@ func stripOIDC(cfg config.Config, project, envPath string) {
 }
 
 // OIDCOffKeys are the variables an app whose single sign-on is off does not get:
-// the four Maison writes for an oidc block (oidcprov.Vars), and every OIDC_* the
+// the ones Maison writes for an oidc block (ownedVars), and every OIDC_* the
 // deployment's .env.app hands every app (a shared client, a registrar's address),
 // which appenv.Sync copies in on each up. An OIDC_* the operator wrote into the
 // app's own .env by hand, and that .env.app does not set, is theirs and stays.
 func OIDCOffKeys(cfg config.Config) []string {
-	keys := append([]string(nil), oidcprov.Vars...)
+	keys := append([]string(nil), ownedVars...)
 	seen := map[string]bool{}
 	for _, k := range keys {
 		seen[k] = true
@@ -127,7 +139,7 @@ func OIDCOffKeys(cfg config.Config) []string {
 // whatever appenv.Sync wrote in their place.
 func restorePriorOIDC(envPath string, prior map[string]string) {
 	keep := map[string]string{}
-	for _, k := range oidcprov.Vars {
+	for _, k := range ownedVars {
 		if v := prior[k]; v != "" {
 			keep[k] = v
 		}

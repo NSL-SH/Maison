@@ -45,6 +45,7 @@ type oidcView struct {
 	DiscoveryURL         string `json:"discovery_url,omitempty"`
 	RegistrationEndpoint string `json:"registration_endpoint,omitempty"`
 	Backchannel          string `json:"backchannel,omitempty"`
+	InternalIssuer       string `json:"internal_issuer,omitempty"`
 	// TokenSet says a registration token is configured. Never the token, nor its
 	// reference: the page only needs to know whether to ask for one.
 	TokenSet   bool   `json:"token_set"`
@@ -77,6 +78,7 @@ func (s *Server) oidcView() oidcView {
 		v.DiscoveryURL = oidcprov.Provider{Issuer: o.Issuer}.DiscoveryURL()
 		v.RegistrationEndpoint = o.RegistrationEndpoint
 		v.Backchannel = o.Backchannel
+		v.InternalIssuer = o.InternalIssuer
 		v.TokenSet = o.Token != ""
 		v.AccountURL = o.AccountURL
 		v.SignOutURL = o.SignOutURL
@@ -148,6 +150,7 @@ type oidcSettingBody struct {
 	Issuer               string `json:"issuer"`
 	Token                string `json:"token"`
 	Backchannel          string `json:"backchannel"`
+	InternalIssuer       string `json:"internal_issuer"`
 	AccountURL           string `json:"account_url"`
 	SignOutURL           string `json:"sign_out_url"`
 }
@@ -189,6 +192,7 @@ func (s *Server) handlePutOIDC(w http.ResponseWriter, r *http.Request) {
 		Issuer:               in.Issuer,
 		Token:                ref,
 		Backchannel:          in.Backchannel,
+		InternalIssuer:       in.InternalIssuer,
 		AccountURL:           in.AccountURL,
 		SignOutURL:           in.SignOutURL,
 	}

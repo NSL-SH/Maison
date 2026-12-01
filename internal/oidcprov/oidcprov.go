@@ -69,6 +69,11 @@ const (
 	VarDiscovery    = "OIDC_DISCOVERY_URL"
 	VarClientID     = "OIDC_CLIENT_ID"
 	VarClientSecret = "OIDC_CLIENT_SECRET"
+	// VarInternalIssuer is written only for a provider with an internal address
+	// (Provider.InternalIssuer). AppShield and other apps fetch discovery, keys and
+	// tokens there while sending the browser to the public issuer, so signing in
+	// does not depend on the box reaching its own public address.
+	VarInternalIssuer = "OIDC_INTERNAL_ISSUER_URL"
 )
 
 // Vars lists them, in a stable order.
@@ -124,6 +129,10 @@ type Provider struct {
 	Issuer               string
 	Token                string
 	Backchannel          string
+	// InternalIssuer, when set, is the issuer as apps reach it on the network they
+	// share with the provider (Dex on a Yundera box: http://dex:5556), written as
+	// VarInternalIssuer.
+	InternalIssuer string
 }
 
 // Enabled reports whether Maison provisions clients at all.
@@ -288,7 +297,7 @@ func Ensure(ctx context.Context, p Provider, a App, prev *State, prevSecret stri
 			return Result{}, err
 		}
 		return Result{
-			Vars:         map[string]string{VarIssuer: p.Issuer, VarDiscovery: p.DiscoveryURL()},
+			Vars:         manualVars(p),
 			RedirectURIs: m.RedirectURIs,
 		}, nil
 	case ModeDCR:
@@ -373,12 +382,25 @@ func Ensure(ctx context.Context, p Provider, a App, prev *State, prevSecret stri
 }
 
 func vars(p Provider, id, secret string) map[string]string {
-	return map[string]string{
+	v := map[string]string{
 		VarIssuer:       p.Issuer,
 		VarDiscovery:    p.DiscoveryURL(),
 		VarClientID:     id,
 		VarClientSecret: secret,
 	}
+	if p.InternalIssuer != "" {
+		v[VarInternalIssuer] = p.InternalIssuer
+	}
+	return v
+}
+
+// manualVars is what mode manual writes: the issuer, never a client.
+func manualVars(p Provider) map[string]string {
+	v := map[string]string{VarIssuer: p.Issuer, VarDiscovery: p.DiscoveryURL()}
+	if p.InternalIssuer != "" {
+		v[VarInternalIssuer] = p.InternalIssuer
+	}
+	return v
 }
 
 // Delete removes the client at the provider with RFC 7592, best-effort: a client

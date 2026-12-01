@@ -202,3 +202,43 @@ func TestOIDCAppTurnedOffGetsNoClientAndNoSharedVars(t *testing.T) {
 		t.Fatalf("on: %v, posts %d", env, posts.Load())
 	}
 }
+
+// A provider with an internal address (Dex on a Yundera box) gives every
+// provisioned app OIDC_INTERNAL_ISSUER_URL, so a store gate's back channel stays on
+// the box; dropped from the setting, it leaves the app — unless the deployment hands
+// it to every app through .env.app, which is not Maison's to remove.
+func TestOIDCInternalIssuerFollowsTheProvider(t *testing.T) {
+	cfg, dir, _, _, _ := oidcApp(t)
+	withInternal := cfg.OIDC
+	cfg.OIDC = func() oidcprov.Provider {
+		p := withInternal()
+		p.InternalIssuer = "http://dex:5556"
+		return p
+	}
+	env := syncAndConverge(t, cfg, dir)
+	if env[oidcprov.VarInternalIssuer] != "http://dex:5556" || env[oidcprov.VarIssuer] != "https://auth.box.example" {
+		t.Fatalf("with an internal issuer: %v", env)
+	}
+
+	cfg.OIDC = withInternal
+	if env := syncAndConverge(t, cfg, dir); env[oidcprov.VarInternalIssuer] != "" {
+		t.Fatalf("a dropped internal issuer stayed: %q", env[oidcprov.VarInternalIssuer])
+	}
+
+	if err := envinject.EnsureVars(appenv.Path(cfg), map[string]string{oidcprov.VarInternalIssuer: "http://idp.lan:8080"}); err != nil {
+		t.Fatal(err)
+	}
+	if env := syncAndConverge(t, cfg, dir); env[oidcprov.VarInternalIssuer] != "http://idp.lan:8080" {
+		t.Fatalf("the deployment's internal issuer was removed: %q", env[oidcprov.VarInternalIssuer])
+	}
+}
+
+func TestOIDCOffKeysIncludeTheInternalIssuer(t *testing.T) {
+	cfg, _, _, _, _ := oidcApp(t)
+	for _, k := range OIDCOffKeys(cfg) {
+		if k == oidcprov.VarInternalIssuer {
+			return
+		}
+	}
+	t.Fatalf("OIDCOffKeys = %v, want %s in it", OIDCOffKeys(cfg), oidcprov.VarInternalIssuer)
+}

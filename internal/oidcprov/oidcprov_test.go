@@ -436,3 +436,28 @@ func TestEnsureRePostsOnAMismatchedSecret(t *testing.T) {
 		t.Fatalf("vars = %v", r2.Vars)
 	}
 }
+
+func TestInternalIssuerIsWrittenWhenSet(t *testing.T) {
+	p := Provider{Mode: ModeManual, Issuer: "https://auth.box.example.com", InternalIssuer: "http://dex:5556"}
+	r, err := Ensure(context.Background(), p, immich(), nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Vars[VarInternalIssuer] != "http://dex:5556" || r.Vars[VarIssuer] != "https://auth.box.example.com" {
+		t.Fatalf("manual vars = %v", r.Vars)
+	}
+	f := newIdP(t)
+	d := dcr(f)
+	d.InternalIssuer = "http://dex:5556"
+	r, err = Ensure(context.Background(), d, immich(), nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Vars[VarInternalIssuer] != "http://dex:5556" || r.Vars[VarClientID] == "" {
+		t.Fatalf("dcr vars = %v", r.Vars)
+	}
+	// None set: none written (the four of TestEnsurePostsThenKeepsQuiet).
+	if _, ok := vars(Provider{Issuer: "https://x"}, "id", "s")[VarInternalIssuer]; ok {
+		t.Fatal("an internal issuer was written for a provider without one")
+	}
+}

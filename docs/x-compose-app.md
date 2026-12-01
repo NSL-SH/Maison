@@ -115,7 +115,7 @@ with **every** field below set once, to show what a fully loaded block looks lik
 | **`secrets`** | map | no | Values **generated once** and ensured in the app's `.env`. See [Secrets and variables](#secrets-and-variables). |
 | **`variables`** | map | no | Templates ensured in the app's `.env` on **every** up. See [Secrets and variables](#secrets-and-variables). |
 | **`credentials`** | object[] | no | The app's **initial logins**, shown to the operator the first time the app is opened. See [Credentials](#credentials). | — (a CasaOS app gets no credentials dialog) |
-| **`oidc`** | object | no | `{ callbacks, post_logout?, backchannel_logout?, scopes? }`, **paths only**. Asks for an OpenID Connect client of the app's own, for an app with **native** OIDC or an **AppShield 5 gate** in front of it. On a box whose deployment offers SSO, Maison registers it and writes `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` and `OIDC_DISCOVERY_URL` into the app's `.env`. See [OIDC](#oidc). | — |
+| **`oidc`** | object | no | `{ callbacks, post_logout?, backchannel_logout?, scopes? }`, **paths only**. Asks for an OpenID Connect client of the app's own, for an app with **native** OIDC or an **AppShield 5 gate** in front of it. On a box whose deployment offers SSO, Maison registers it and writes `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` and `OIDC_DISCOVERY_URL` into the app's `.env`, plus `OIDC_INTERNAL_ISSUER_URL` when the provider has an internal address. See [OIDC](#oidc). | — |
 | **`files`** | object[] | no | Individual files Maison writes — the escape hatch beside the [seed tree](#the-seed-tree). See [Files](#files). |
 | **`steps`** | object[] | no | [Script entries](#the-script-entry) run around the app's stack on every up, and after an unclean stop of the server: `{ name, at: setup\|started\|unclean-boot, run: once\|always }` plus `script` or `file`. See [Steps](#steps). | `pre-install-cmd` → a `setup` step, `post-install-cmd` → a `started` step, both `run: once` |
 | **`lifecycle`** | object | no | `{ stoppable, uninstallable, updatable }`, all default `true` — whether Maison may stop, uninstall or update the app. See [Lifecycle](#lifecycle-what-the-operator-may-do-to-the-app). | — |
@@ -880,6 +880,7 @@ Maison ensures the client and writes into the app's `.env`:
 | `OIDC_DISCOVERY_URL` | `<issuer>/.well-known/openid-configuration` |
 | `OIDC_CLIENT_ID` | the app's client |
 | `OIDC_CLIENT_SECRET` | its secret, masked and locked in the env editor like a declared secret |
+| `OIDC_INTERNAL_ISSUER_URL` | the provider's issuer on the box's internal network (`http://dex:5556`), only when the deployment's setting names one (`internal_issuer`, [config.md](./config.md#single-sign-on-for-native-oidc-apps)). Pass it to the app (an AppShield gate's `OIDC_INTERNAL_ISSUER_URL`) for its back channel; never write the address into the listing. |
 
 So a [`files`](#files) entry with `ensure: always` can render the app's own OIDC config
 from them, and should: the secret can change (a provider that lost the client gets a

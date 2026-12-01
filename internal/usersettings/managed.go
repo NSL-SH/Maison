@@ -92,6 +92,13 @@ type OIDC struct {
 	// apps), public (https://<APP_URL host>/<path>), or off (none registered).
 	// Empty means off.
 	Backchannel string `json:"backchannel,omitempty"`
+	// InternalIssuer is the issuer as apps reach it on the network they share with
+	// the provider, e.g. http://dex:5556: written into each provisioned app's .env as
+	// OIDC_INTERNAL_ISSUER_URL, so an app (an AppShield gate) fetches discovery, keys
+	// and tokens there and still sends the browser to Issuer. Optional: unset, apps
+	// reach the provider at Issuer, which needs the box to reach its own public
+	// address. Dropped in mode none.
+	InternalIssuer string `json:"internal_issuer,omitempty"`
 	// AccountURL is where the box's user accounts are managed (the identity
 	// provider's console, or the deployment's account page), linked from the SSO
 	// settings page. Optional, in every mode.
@@ -126,6 +133,7 @@ func normalizeOIDC(v OIDC) (OIDC, error) {
 	v.RegistrationEndpoint = strings.TrimSpace(v.RegistrationEndpoint)
 	v.Issuer = strings.TrimRight(strings.TrimSpace(v.Issuer), "/")
 	v.Backchannel = strings.ToLower(strings.TrimSpace(v.Backchannel))
+	v.InternalIssuer = strings.TrimRight(strings.TrimSpace(v.InternalIssuer), "/")
 	v.AccountURL = strings.TrimSpace(v.AccountURL)
 	if v.AccountURL != "" {
 		if err := httpURL(v.AccountURL); err != nil {
@@ -166,6 +174,11 @@ func normalizeOIDC(v OIDC) (OIDC, error) {
 	}
 	if err := httpURL(v.Issuer); err != nil {
 		return v, fmt.Errorf("oidc: issuer %w", err)
+	}
+	if v.InternalIssuer != "" {
+		if err := httpURL(v.InternalIssuer); err != nil {
+			return v, fmt.Errorf("oidc: internal_issuer %w", err)
+		}
 	}
 	return v, nil
 }

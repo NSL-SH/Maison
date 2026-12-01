@@ -114,6 +114,7 @@ func oidcProvider(o *usersettings.OIDC, sec *secrets.Store) oidcprov.Provider {
 		RegistrationEndpoint: o.RegistrationEndpoint,
 		Issuer:               o.Issuer,
 		Backchannel:          o.Backchannel,
+		InternalIssuer:       o.InternalIssuer,
 	}
 	if o.Mode == usersettings.OIDCModeDCR {
 		token, err := sec.Resolve(o.Token)
