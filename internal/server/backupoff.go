@@ -22,6 +22,7 @@ import (
 	"log"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yundera/maison/internal/audit"
@@ -148,16 +149,61 @@ func (s *Server) checkBackupOff(now time.Time) {
 // resolveContainer fills in the name of the container that holds who's remote address,
 // when it is not already known and Docker can say. Failures are logged, not returned:
 // a missing name never blocks the record or the notice it would have decorated.
+//
+// The answer is kept for a minute: one save asks twice (its audit entry, then the
+// incident it may raise), and an address does not change hands that fast.
 func (s *Server) resolveContainer(who audit.Who) audit.Who {
 	if who.Container != "" || who.RemoteAddr == "" || s.dx == nil {
 		return who
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	if name, ok := containerNames.get(who.RemoteAddr); ok {
+		who.Container = name
+		return who
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	name, err := s.dx.ContainerNameByIP(ctx, who.RemoteAddr)
 	if err != nil {
 		log.Printf("audit: resolving %s to a container: %v", who.RemoteAddr, err)
+		return who
 	}
+	containerNames.put(who.RemoteAddr, name)
 	who.Container = name
 	return who
+}
+
+// containerNames caches address → container name for resolveContainer.
+var containerNames = &nameCache{m: map[string]cachedName{}}
+
+type cachedName struct {
+	name string
+	at   time.Time
+}
+
+type nameCache struct {
+	mu sync.Mutex
+	m  map[string]cachedName
+}
+
+const containerNameTTL = time.Minute
+
+func (c *nameCache) get(ip string) (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.m[ip]
+	if !ok || time.Since(e.at) > containerNameTTL {
+		return "", false
+	}
+	return e.name, true
+}
+
+func (c *nameCache) put(ip, name string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for k, e := range c.m {
+		if time.Since(e.at) > containerNameTTL {
+			delete(c.m, k)
+		}
+	}
+	c.m[ip] = cachedName{name: name, at: time.Now()}
 }
