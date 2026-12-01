@@ -31,6 +31,7 @@ import (
 	"github.com/yundera/maison/internal/dockerx"
 	"github.com/yundera/maison/internal/feedback"
 	"github.com/yundera/maison/internal/gateauth"
+	"github.com/yundera/maison/internal/idp"
 	"github.com/yundera/maison/internal/incident"
 	"github.com/yundera/maison/internal/installer"
 	"github.com/yundera/maison/internal/live"
@@ -120,6 +121,11 @@ type Server struct {
 
 	// audit is the durable record of settings writes (audit.go, internal/audit).
 	audit *audit.Log
+
+	// idp is Maison's own sign-in and OpenID Connect provider (MAISON_AUTH=builtin,
+	// builtin.go); nil everywhere else. When set it guards the dashboard origin and
+	// the gate's assertion is not used.
+	idp *idp.IdP
 }
 
 // New builds the root HTTP handler. A nil-Docker environment still serves the
@@ -144,7 +150,19 @@ func New(cfg config.Config, uiFS fs.FS) http.Handler {
 	// The deployment's identity provider, read live for the same reason, with its
 	// registration token resolved on each read (managed.go, internal/oidcprov).
 	secretStore := secrets.New(filepath.Join(cfg.StateDir(), secrets.FileName))
-	cfg.OIDC = func() oidcprov.Provider { return oidcProvider(settings.Get().OIDC, secretStore) }
+	// Maison's own provider serves the apps unless the setting names another one
+	// (builtin.go).
+	var builtin *idp.IdP
+	if cfg.BuiltinAuth() {
+		builtin = newBuiltinIdP(cfg)
+	}
+	cfg.OIDC = func() oidcprov.Provider {
+		o := settings.Get().OIDC
+		if builtin != nil && !o.Provisions() {
+			return builtinProvider(builtin)
+		}
+		return oidcProvider(o, secretStore)
+	}
 	// Reporting reaches internal/stackup — package-level functions with no receiver —
 	// the same way the two accessors above reach it: through the Config every one of
 	// them already takes.
@@ -165,11 +183,15 @@ func New(cfg config.Config, uiFS fs.FS) http.Handler {
 		incidents: incidents,
 		secrets:   secretStore,
 		gateAuth:  gateauth.Verifier{Secret: []byte(cfg.AssertionSecret), Audience: cfg.AssertionAudience},
+		idp:       builtin,
 	}
-	if s.gateAuth.Enabled() {
+	switch {
+	case s.idp != nil:
+		s.startBuiltin()
+	case s.gateAuth.Enabled():
 		log.Printf("gate: /api and /ws require an X-AppShield-Assertion for audience %q", cfg.AssertionAudience)
-	} else {
-		log.Printf("gate: IDENTITY_ASSERTION_SECRET not set — the API trusts every client that can reach it")
+	default:
+		log.Printf("gate: IDENTITY_ASSERTION_SECRET not set — the API trusts every client that can reach it (MAISON_AUTH=builtin turns on Maison's own sign-in)")
 	}
 	s.hub.ResourcesSnapshot = s.resourcesSnapshot
 	// The same transport the backup alerts use, resolved on every send rather than
@@ -540,6 +562,11 @@ func New(cfg config.Config, uiFS fs.FS) http.Handler {
 	r.Use(middleware.Recoverer)
 
 	r.Get("/ping", s.handlePing)
+	if s.idp != nil {
+		// The built-in provider and its pages. Reachable without a session: it is
+		// where a session comes from (builtinOpen).
+		r.Mount(idp.Prefix, s.idp.Handler())
+	}
 	// The live channel streams the same state the API reads, so it sits behind the
 	// same check. /ping does not: a liveness probe, no data.
 	r.With(s.requireGate).Get("/ws", s.hub.ServeWS)
@@ -745,13 +772,28 @@ func New(cfg config.Config, uiFS fs.FS) http.Handler {
 // so everything falls back to the dashboard.
 func (s *Server) rootHandler(dashboard http.Handler) http.Handler {
 	gate := s.gateRouter()
+	internal := s.builtinInternal()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(brand.Header, "1")
+		// Apps fetching the built-in provider at Maison's internal address
+		// (builtin.go): not a dashboard host, and not an app host either.
+		if internal != nil && s.isInternalIdPRequest(r) {
+			internal.ServeHTTP(w, r)
+			return
+		}
 		if s.apps == nil || s.isDashboardHost(r.Host) {
-			authed := s.authedRequest(r)
+			var authed bool
+			if s.idp != nil {
+				var proceed bool
+				if authed, proceed = s.builtinGate(w, r); !proceed {
+					return
+				}
+			} else {
+				authed = s.authedRequest(r)
+			}
 			// The address the box is opened at is the owner's to state, not that of a
 			// container on the network that requireGate is about to refuse.
-			if authed || !s.gateAuth.Enabled() {
+			if authed || (!s.gateAuth.Enabled() && s.idp == nil) {
 				s.seeHost(r.Host)
 			}
 			if authed {

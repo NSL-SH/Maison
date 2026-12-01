@@ -45,6 +45,12 @@ const cliUsage = `usage: maison <command>
                                        app restarted), or back on (client registered, app restarted)
   oidc resync|rotate <app>             re-sync, or rotate the secret of, an app's OIDC client
   oidc remove <app>                    retry deleting a stale client (an app whose SSO is off, an old provider's)
+  auth status                          print Maison's own sign-in (MAISON_AUTH=builtin): issuer, owner, sessions
+  auth setup-code                      print the code a fresh box's setup page asks for
+  auth password [<username>]           set the owner's password, on stdin (creates the owner when there is none;
+                                       every browser and app is signed out)
+  auth issuer <https://dashboard-origin>  change the provider's issuer (apps are re-synced and sign in again)
+  auth sign-out                        sign every browser, and every app through back-channel logout, out
   lint <docker-compose.yml>…           check store compose files as Maison reads them (no server needed)
 
 Manageable settings: capabilities, feedback, oidc, onboarding, routing, smtp.
@@ -191,6 +197,37 @@ func parseCLI(args []string, stdin io.Reader) (method, path string, body []byte,
 			return usage()
 		}
 		return http.MethodPost, "/oidc/apps/" + url.PathEscape(args[2]) + "/" + args[1], nil, nil
+	case "auth status", "auth setup-code", "auth sign-out":
+		if len(args) != 2 {
+			return usage()
+		}
+		switch args[1] {
+		case "status":
+			return http.MethodGet, "/auth", nil, nil
+		case "setup-code":
+			return http.MethodGet, "/auth/setup-code", nil, nil
+		}
+		return http.MethodPost, "/auth/sign-out", nil, nil
+	case "auth password":
+		if len(args) > 3 {
+			return usage()
+		}
+		pw, err := readKey()
+		if err != nil {
+			return "", "", nil, err
+		}
+		in := map[string]string{"password": pw}
+		if len(args) == 3 {
+			in["username"] = args[2]
+		}
+		b, _ := json.Marshal(in)
+		return http.MethodPut, "/auth/owner/password", b, nil
+	case "auth issuer":
+		if len(args) != 3 {
+			return usage()
+		}
+		b, _ := json.Marshal(map[string]string{"url": args[2]})
+		return http.MethodPut, "/auth/issuer", b, nil
 	case "backup init", "backup recover":
 		if len(args) != 3 {
 			return usage()

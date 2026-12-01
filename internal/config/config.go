@@ -138,7 +138,28 @@ type Config struct {
 	// APP_NAME, which defaults to its hostname. IDENTITY_ASSERTION_AUDIENCE,
 	// default "maison".
 	AssertionAudience string
+
+	// Auth is MAISON_AUTH: "builtin" turns on Maison's own sign-in and OpenID
+	// Connect provider (internal/idp) for a standalone box, which then needs no gate
+	// and no identity provider of its own. Empty keeps the behaviour above (the gate's
+	// assertion when its key is set, else the network is trusted). See
+	// docs/standalone-oidc-study.md and docs/config.md.
+	Auth string
+	// PublicURL is MAISON_PUBLIC_URL: the dashboard's https origin, from which the
+	// built-in provider's issuer is derived. Optional: unset, the origin the owner
+	// first signs in at is recorded.
+	PublicURL string
+	// InternalURL is MAISON_INTERNAL_URL: where apps reach Maison on the network they
+	// share with it, for their back channel to the built-in provider. Default
+	// http://<container hostname>:<port of HTTP_ADDR>.
+	InternalURL string
 }
+
+// AuthBuiltin is MAISON_AUTH's value for Maison's own sign-in.
+const AuthBuiltin = "builtin"
+
+// BuiltinAuth reports whether Maison signs its users in itself.
+func (c Config) BuiltinAuth() bool { return c.Auth == AuthBuiltin }
 
 // ReportIncident is Report, tolerating a Config that never wired it.
 func (c Config) ReportIncident(r incident.Report) {
@@ -204,6 +225,19 @@ func FromEnv() Config {
 
 		AssertionSecret:   strings.TrimSpace(os.Getenv("IDENTITY_ASSERTION_SECRET")),
 		AssertionAudience: envOr("IDENTITY_ASSERTION_AUDIENCE", brand.Slug),
+
+		Auth:        strings.ToLower(strings.TrimSpace(os.Getenv("MAISON_AUTH"))),
+		PublicURL:   strings.TrimSpace(os.Getenv("MAISON_PUBLIC_URL")),
+		InternalURL: strings.TrimSpace(os.Getenv("MAISON_INTERNAL_URL")),
+	}
+	if c.InternalURL == "" {
+		if host, err := os.Hostname(); err == nil && host != "" {
+			port := "8080"
+			if i := strings.LastIndex(c.Addr, ":"); i >= 0 && c.Addr[i+1:] != "" {
+				port = c.Addr[i+1:]
+			}
+			c.InternalURL = "http://" + host + ":" + port
+		}
 	}
 	return c
 }

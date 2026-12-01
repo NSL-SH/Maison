@@ -42,10 +42,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yundera/maison/internal/brand"
@@ -119,6 +121,49 @@ const maxResponse = 64 << 10
 // page is misconfigured, not a place to send a bearer token.
 var client = &http.Client{
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	Transport:     localTransport{},
+}
+
+// The in-process provider (internal/idp). Requests for its host never touch the
+// network: they are handed to its handler here, so nothing on the network can
+// register a client, and registering does not depend on Maison reaching itself.
+var local struct {
+	sync.RWMutex
+	host           string
+	handler        http.Handler
+	internalIssuer string
+}
+
+// SetLocal routes requests for host to h, in process. A nil h removes the route.
+// internalIssuer is that provider's internal issuer (Provider.InternalIssuer),
+// remembered so an app moved to another provider loses it (LocalInternalIssuer).
+func SetLocal(host string, h http.Handler, internalIssuer string) {
+	local.Lock()
+	defer local.Unlock()
+	local.host, local.handler, local.internalIssuer = host, h, internalIssuer
+}
+
+// LocalInternalIssuer is the in-process provider's internal issuer, "" for none.
+func LocalInternalIssuer() string {
+	local.RLock()
+	defer local.RUnlock()
+	return local.internalIssuer
+}
+
+type localTransport struct{}
+
+func (localTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	local.RLock()
+	host, h := local.host, local.handler
+	local.RUnlock()
+	if h == nil || req.URL.Host != host {
+		return http.DefaultTransport.RoundTrip(req)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	resp := rec.Result()
+	resp.Request = req
+	return resp, nil
 }
 
 // Provider is the deployment's identity provider, as the managed setting configures
@@ -130,9 +175,14 @@ type Provider struct {
 	Token                string
 	Backchannel          string
 	// InternalIssuer, when set, is the issuer as apps reach it on the network they
-	// share with the provider (Dex on a Yundera box: http://dex:5556), written as
-	// VarInternalIssuer.
+	// share with the provider, written as VarInternalIssuer: Dex on a Yundera box
+	// (http://dex:5556, from the oidc setting's internal_issuer), or Maison's own
+	// provider (internal/idp), whose public address an app may not be able to dial
+	// from inside the box.
 	InternalIssuer string
+	// Builtin marks Maison's own provider, for what the dashboard shows. It
+	// provisions exactly like mode dcr.
+	Builtin bool
 }
 
 // Enabled reports whether Maison provisions clients at all.

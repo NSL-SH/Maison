@@ -38,6 +38,12 @@ async function apiError(method: string, path: string, res: Response): Promise<Er
     /* not JSON — fall through */
   }
   const msg = typeof body?.error === 'string' ? body.error : ''
+  // Maison's own sign-in (MAISON_AUTH=builtin) names where to sign in again when the
+  // session ran out. Only a same-origin path: the page is ours.
+  const signIn = typeof body?.sign_in === 'string' ? body.sign_in : ''
+  if (res.status === 401 && signIn.startsWith('/') && !signIn.startsWith('//')) {
+    window.location.assign(signIn)
+  }
   return new ApiError(msg || `${method} ${path} -> ${res.status} ${text}`.trim(), res.status, body)
 }
 

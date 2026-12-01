@@ -31,6 +31,15 @@ services:
       # this is what makes the Resources page's network counters, process list and
       # mount names the box's rather than this container's.
       HOST_PROC: "/host/proc"
+      # Maison's own sign-in: a standalone box has no gate and no identity provider,
+      # so Maison signs its owner in and is the OpenID Connect provider of its apps.
+      # The first visit asks for the setup code printed in this container's log.
+      # Leave it out only behind a proxy that authenticates for Maison.
+      # See docs/config.md › "Maison's own sign-in".
+      MAISON_AUTH: "builtin"
+      # The dashboard's https origin (optional): the issuer apps sign in through.
+      # Unset, the address the owner first signs in at is used.
+      MAISON_PUBLIC_URL: "${MAISON_PUBLIC_URL:-}"
     # The Docker socket is root-owned here; grant the group so a non-root process
     # could reach it. On most hosts the socket is in the "docker" group.
     group_add:

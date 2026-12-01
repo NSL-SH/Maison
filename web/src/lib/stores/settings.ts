@@ -195,7 +195,7 @@ export const saveAppEnv = (text: string) => api.put<AppEnvFile>('/api/settings/a
 // declares x-compose-app `oidc` with the owner's levers on its client. See
 // internal/server/oidc.go.
 
-export type OIDCMode = 'dcr' | 'manual' | 'none'
+export type OIDCMode = 'dcr' | 'manual' | 'none' | 'builtin'
 
 export interface OIDCIncident {
   id: string

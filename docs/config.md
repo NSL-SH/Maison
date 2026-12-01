@@ -8,7 +8,9 @@ it. Companions: [`app-env.md`](./app-env.md) (what apps receive), [`feedback.md`
 
 - **The environment is plumbing only**: what Maison needs before it can read a file
   (`HTTP_ADDR`, `DATA_ROOT`, `DATA_HOST_PATH`, `STATE_DIR`, `PUID`/`PGID`, `TZ`,
-  `HOST_PROC`, `ADMIN_SOCKET`, `IDENTITY_ASSERTION_SECRET`/`_AUDIENCE`).
+  `HOST_PROC`, `ADMIN_SOCKET`, `IDENTITY_ASSERTION_SECRET`/`_AUDIENCE`, and
+  `MAISON_AUTH` / `MAISON_PUBLIC_URL` / `MAISON_INTERNAL_URL` for
+  [Maison's own sign-in](#maisons-own-sign-in-maison_authbuiltin)).
 - **Every behavioural setting lives in `settings.json`**, and has exactly one home:
   never one value in the environment and another in the file.
 - **Some settings can be managed by the deployment.** A managed setting is read-only in
@@ -25,8 +27,9 @@ it. Companions: [`app-env.md`](./app-env.md) (what apps receive), [`feedback.md`
 | `settings.json` | 0600 | Maison only — the dashboard, or the deployment through the admin socket |
 | `secrets.env` | 0600 | Maison only — same two paths |
 | `.env.app` | 0600 | the deployment ([`app-env.md`](./app-env.md)) |
+| `idp/state.json`, `idp/sessions.json`, `idp/signing.key` | 0600 | Maison only, with `MAISON_AUTH=builtin` ([below](#maisons-own-sign-in-maison_authbuiltin)) |
 
-Both Maison-owned files are written atomically (temp file + rename).
+The Maison-owned files are written atomically (temp file + rename).
 
 ## Managed settings
 
@@ -283,6 +286,11 @@ docker exec maison-app maison settings get
 | `backup status` | The JSON `GET /api/backup/status` returns: every engine with `needs_secret`, `needs_recovery`, `connected`, … |
 | `backup init <engine>` | Create the engine's repository with the password on stdin (one line, the line ending dropped), on storage that is waiting for one (`needs_secret`). The same rules as the dashboard's form: at least 16 characters, not mailed, recorded as held by the owner. See backup.md › "Choosing the password". |
 | `backup recover <engine>` | Reattach to the repository the storage already holds, with its key on stdin (`needs_recovery`). |
+| `auth status` | Maison's own sign-in: issuer, internal issuer, owner, pending setup, session and client counts. 409 without `MAISON_AUTH=builtin`. |
+| `auth setup-code` | The code the setup page of a box without an owner asks for. |
+| `auth password [<username>]` | Set the owner's password, on stdin; with a username on a box without an owner, create it. Every session ends, apps included (back-channel logout). The recovery path: there is no mail reset. |
+| `auth issuer <origin>` | Change the issuer to `<origin>/oidc` and re-sync every app with single sign-on. |
+| `auth sign-out` | End every session, apps included. |
 
 Every command waits up to 30 s for the socket (a self-check runs right after
 redeploying the container) and exits non-zero with the server's reason on any failure,
@@ -325,8 +333,40 @@ These do not ask for it:
 - The `maison` CLI, which is on the admin socket and not HTTP.
 
 When the key is unset, Maison trusts the network. That covers a standalone install
-behind your own proxy, and a deployment that does not hand Maison the key yet. Maison
-says which mode it is in when it boots.
+behind your own authenticating proxy, and a deployment that does not hand Maison the key
+yet. A standalone install with no such proxy sets `MAISON_AUTH=builtin` instead
+([below](#maisons-own-sign-in-maison_authbuiltin)). Maison says which mode it is in when it
+boots.
+
+## Maison's own sign-in (`MAISON_AUTH=builtin`)
+
+For a box with no gate, no mesh template and no identity provider: Maison signs its owner
+in itself and is the OpenID Connect provider of the apps it installs. One account, a
+password, the authorization-code flow, RP-initiated and back-channel logout. For several
+users or two-factor sign-in, connect an external provider in the `oidc` setting. Design and
+decisions: [`standalone-oidc-study.md`](./standalone-oidc-study.md).
+
+| Variable | |
+|---|---|
+| `MAISON_AUTH` | `builtin` turns it on. Unset: the behaviour above. |
+| `MAISON_PUBLIC_URL` | The dashboard's https origin. Optional: unset, the origin the owner first signs in at becomes the issuer's. |
+| `MAISON_INTERNAL_URL` | Where apps reach Maison on their shared network. Default `http://<container hostname>:8080`. |
+
+- **First run.** The dashboard opens on `/oidc/setup`, which asks for a setup code: it is in
+  Maison's log at boot and in `maison auth setup-code`. Nothing provisions apps until the
+  owner exists; then every app with an `oidc` block is re-synced.
+- **The dashboard** requires the session on every route but `/oidc/*`, `/ping`, `/assets/*`
+  and the PWA files. The gate's assertion is not checked, even with its key set.
+- **The apps** get their client from the built-in provider (issuer `<origin>/oidc`) unless
+  the `oidc` setting provisions (`dcr` or `manual`). Clients are registered in process; no
+  registration endpoint is on the network. Apps also receive `OIDC_INTERNAL_ISSUER_URL`.
+- **The issuer is recorded once** and changed only by `maison auth issuer`, because relying
+  parties refuse an issuer that moves.
+- **Account:** `/oidc/account` (password, name, e-mail), linked from Settings › Single
+  sign-on; `/api/session` returns it with the user and `sign_out_url: /oidc/logout`.
+- **No domain** (ports mode): the apps share the dashboard's host, so browsers send them its
+  session cookie. Allowed, with the standing incident `auth.shared-cookies` until the box gets
+  a domain or an external provider.
 
 ## The `X-Maison-Auth` response header
 

@@ -75,6 +75,9 @@
   }
 
   function toDraft(v: OIDCView): OIDCSettingEdit {
+    // The built-in provider is not a value of the setting: it is what "none" means on
+    // a box with Maison's own sign-in.
+    if (v.mode === 'builtin') return blank()
     return {
       mode: v.mode,
       registration_endpoint: v.registration_endpoint ?? '',
@@ -235,7 +238,9 @@
     return p.ok ? $t('sso_check_ok', { status: p.status ? String(p.status) : '' }).trim() : p.detail || $t('sso_check_failed')
   }
 
-  const canProvision = $derived(view?.effective_mode === 'dcr')
+  // Maison's own provider (MAISON_AUTH=builtin) provisions exactly like dcr.
+  const canProvision = $derived(view?.effective_mode === 'dcr' || view?.effective_mode === 'builtin')
+  const builtin = $derived(view?.mode === 'builtin')
 
   function confirmText(row: OIDCAppRow, action: OIDCAction): string {
     let text = $t(`sso_confirm_${action}`, { name: row.name })
@@ -263,7 +268,7 @@
         <strong>{$t(`sso_mode_${view.mode}`)}</strong>
         {#if managedBy}<span class="owner">{$t('sso_managed_by', { owner: managedBy })}</span>{/if}
         {#if view.mode !== view.effective_mode}
-          <p class="warn">{$t('sso_token_unresolved')}</p>
+          <p class="warn">{$t(builtin ? 'sso_builtin_pending' : 'sso_token_unresolved')}</p>
         {/if}
       </dd>
       {#if view.mode !== 'none'}
@@ -442,8 +447,8 @@
         {#each MODES as m (m)}
           <label class="mode" class:on={draft.mode === m}>
             <input type="radio" name="sso-mode" value={m} bind:group={draft.mode} />
-            <span class="mname">{$t(`sso_mode_${m}`)}</span>
-            <span class="mhint">{$t(`sso_mode_${m}_hint`)}</span>
+            <span class="mname">{$t(m === 'none' && builtin ? 'sso_mode_builtin' : `sso_mode_${m}`)}</span>
+            <span class="mhint">{$t(m === 'none' && builtin ? 'sso_mode_builtin_hint' : `sso_mode_${m}_hint`)}</span>
           </label>
         {/each}
       </div>

@@ -88,6 +88,14 @@ func (s *Server) adminRouter() http.Handler {
 	r.Get("/oidc", s.handleGetOIDC)
 	r.Get("/oidc/check", s.handleCheckOIDC)
 	r.Post("/oidc/apps/{id}/{action}", s.handleOIDCAppAction)
+	// Maison's own sign-in (builtin.go): its state, the setup code a fresh box asks
+	// for, the owner's password reset — the recovery path, since there is no mail —,
+	// the issuer, and signing every browser out. `maison auth …` in the CLI.
+	r.Get("/auth", s.handleAdminAuthStatus)
+	r.Get("/auth/setup-code", s.handleAdminSetupCode)
+	r.Put("/auth/owner/password", s.handleAdminOwnerPassword)
+	r.Put("/auth/issuer", s.handleAdminIssuer)
+	r.Post("/auth/sign-out", s.handleAdminSignOutAll)
 	return r
 }
 

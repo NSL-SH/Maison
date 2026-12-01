@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/yundera/maison/internal/apps"
+	"github.com/yundera/maison/internal/idp"
 	"github.com/yundera/maison/internal/oidcprov"
 	"github.com/yundera/maison/internal/secrets"
 	"github.com/yundera/maison/internal/stackup"
@@ -85,6 +86,21 @@ func (s *Server) oidcView() oidcView {
 	}
 	if v.Mode == "" {
 		v.Mode = oidcprov.ModeNone
+	}
+	if p := s.cfg.OIDCProvider(); p.Builtin {
+		// Maison's own provider serves the apps: the setting names none.
+		v.Mode = modeBuiltin
+		v.EffectiveMode = oidcprov.ModeNone // until the owner exists and the issuer is known
+		if p.Mode == oidcprov.ModeDCR {
+			v.EffectiveMode = modeBuiltin
+		}
+		v.Issuer = s.idp.Issuer()
+		v.DiscoveryURL = oidcprov.Provider{Issuer: v.Issuer}.DiscoveryURL()
+		v.RegistrationEndpoint = ""
+		v.Backchannel = oidcprov.BackchannelInternal
+		v.TokenSet = false
+		v.AccountURL = idp.Prefix + "/account"
+		v.SignOutURL = idp.Prefix + "/logout"
 	}
 	if s.apps == nil {
 		return v
@@ -290,17 +306,35 @@ func (s *Server) answerOIDCAction(w http.ResponseWriter, out apps.OIDCOutcome, e
 	writeJSON(w, http.StatusOK, map[string]any{"outcome": out, "view": s.oidcView()})
 }
 
+// modeBuiltin is how the SSO page names Maison's own provider. It is not a value
+// of the setting: the built-in provider serves the apps whenever the setting
+// names no other one (builtin.go).
+const modeBuiltin = "builtin"
+
 // sessionView is what the dashboard's chrome needs to know about signing out.
 type sessionView struct {
 	// SignOutURL is where "Sign out" navigates; empty, the dashboard offers none.
 	SignOutURL string `json:"sign_out_url,omitempty"`
+	// User is the signed-in owner, with Maison's own sign-in only.
+	User string `json:"user,omitempty"`
+	// AccountURL is where the owner changes their password, with Maison's own
+	// sign-in only.
+	AccountURL string `json:"account_url,omitempty"`
 }
 
-// handleGetSession tells the dashboard where "Sign out" goes, if anywhere. Maison
-// keeps no session of its own: whoever put a sign-in in front of it (a gate, an
-// identity provider) says where its sign-out is, in the oidc setting.
+// handleGetSession tells the dashboard where "Sign out" goes, if anywhere. Without
+// MAISON_AUTH=builtin Maison keeps no session of its own: whoever put a sign-in in
+// front of it (a gate, an identity provider) says where its sign-out is, in the
+// oidc setting. With it, the session is Maison's and so is the sign-out.
 func (s *Server) handleGetSession(w http.ResponseWriter, _ *http.Request) {
 	var v sessionView
+	if s.idp != nil {
+		v.SignOutURL = idp.Prefix + "/logout"
+		v.AccountURL = idp.Prefix + "/account"
+		v.User = s.idp.Status().Owner
+		writeJSON(w, http.StatusOK, v)
+		return
+	}
 	if o := s.settings.Get().OIDC; o != nil {
 		v.SignOutURL = o.SignOutURL
 	}

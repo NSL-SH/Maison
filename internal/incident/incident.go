@@ -117,6 +117,10 @@ const (
 	KindAppOIDC     = "app.oidc"
 	KindStoreSource = "store.source"
 	KindTest        = "test.notification"
+	// KindAuthSharedCookies is Maison's built-in sign-in on a box without a domain:
+	// apps are served on ports of the dashboard's own host, and browsers send them
+	// its session cookie. One per box: "auth.shared-cookies".
+	KindAuthSharedCookies = "auth.shared-cookies"
 
 	// Sustained resource starvation, judged over recorded history (server/resources
 	// detectors). One each per box: "host.cpu", "host.memory", "disk.trend".
