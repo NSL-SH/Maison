@@ -132,57 +132,32 @@ type Entry struct {
 // file records that it changed without recording what to.
 const Redacted = "(redacted)"
 
-// Diff compares two documents through their JSON form and returns the fields that
-// differ, sorted by path. Going through JSON means a field added to a settings type
-// later is covered without anyone remembering this function, and the paths match
-// what the API and the file on disk show. Fields whose name looks secret are redacted.
+// Diff compares two documents through their JSON form and returns what differs, sorted
+// by path. Going through JSON means a field added to a settings type later is covered
+// without anyone remembering this function, and the paths match what the API and the
+// file on disk show.
+//
+// Objects present on both sides are compared field by field. A field or object present
+// on only one side is ONE change at that path, carrying its whole value: absent is not
+// the same as zero here — an engine's `enabled` is a pointer whose absence means
+// "inherit" and whose false means "off", which is exactly the change this trail exists
+// to catch. Values under a name that looks secret are redacted, at any depth.
 func Diff(before, after any) ([]Change, error) {
-	b, err := flatten(before)
+	b, err := decode(before)
 	if err != nil {
 		return nil, err
 	}
-	a, err := flatten(after)
+	a, err := decode(after)
 	if err != nil {
 		return nil, err
-	}
-	keys := make(map[string]struct{}, len(a)+len(b))
-	for k := range b {
-		keys[k] = struct{}{}
-	}
-	for k := range a {
-		keys[k] = struct{}{}
 	}
 	var out []Change
-	for k := range keys {
-		bv, bok := b[k]
-		av, aok := a[k]
-		if bok && aok && jsonEqual(bv, av) {
-			continue
-		}
-		// Absent and zero are the same value to a Go reader (omitempty, a map entry
-		// that did not exist): a new engine entry would otherwise list every one of
-		// its zero fields as a change.
-		if (!bok && zero(av)) || (!aok && zero(bv)) {
-			continue
-		}
-		c := Change{Field: k, Before: bv, After: av}
-		if secretField(k) {
-			if bok {
-				c.Before = Redacted
-			}
-			if aok {
-				c.After = Redacted
-			}
-		}
-		out = append(out, c)
-	}
+	diffValue("", b, a, true, true, &out)
 	sort.Slice(out, func(i, j int) bool { return out[i].Field < out[j].Field })
 	return out, nil
 }
 
-// flatten turns v's JSON into path → leaf. Arrays are leaves: a list of groups or
-// hosts reads better as one before/after than as per-index noise.
-func flatten(v any) (map[string]any, error) {
+func decode(v any) (any, error) {
 	raw, err := json.Marshal(v)
 	if err != nil {
 		return nil, err
@@ -191,49 +166,65 @@ func flatten(v any) (map[string]any, error) {
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return nil, err
 	}
-	out := map[string]any{}
-	var walk func(prefix string, x any)
-	walk = func(prefix string, x any) {
-		m, ok := x.(map[string]any)
-		if !ok {
-			if prefix != "" {
-				out[prefix] = x
-			}
-			return
-		}
-		if len(m) == 0 && prefix != "" {
-			out[prefix] = m
-			return
-		}
-		for k, val := range m {
-			p := k
-			if prefix != "" {
-				p = prefix + "." + k
-			}
-			walk(p, val)
-		}
-	}
-	walk("", doc)
-	return out, nil
+	return doc, nil
 }
 
-// zero reports whether a decoded JSON value is its type's zero value.
-func zero(v any) bool {
-	switch x := v.(type) {
-	case nil:
-		return true
-	case bool:
-		return !x
-	case float64:
-		return x == 0
-	case string:
-		return x == ""
-	case []any:
-		return len(x) == 0
-	case map[string]any:
-		return len(x) == 0
+// diffValue appends the changes between bv and av at path; bok/aok say whether each
+// side has the value at all.
+func diffValue(path string, bv, av any, bok, aok bool, out *[]Change) {
+	bm, bIsMap := bv.(map[string]any)
+	am, aIsMap := av.(map[string]any)
+	if bok && aok && bIsMap && aIsMap {
+		keys := make(map[string]struct{}, len(bm)+len(am))
+		for k := range bm {
+			keys[k] = struct{}{}
+		}
+		for k := range am {
+			keys[k] = struct{}{}
+		}
+		for k := range keys {
+			p := k
+			if path != "" {
+				p = path + "." + k
+			}
+			bvk, bk := bm[k]
+			avk, ak := am[k]
+			diffValue(p, bvk, avk, bk, ak, out)
+		}
+		return
 	}
-	return false
+	if bok && aok && jsonEqual(bv, av) {
+		return
+	}
+	c := Change{Field: path}
+	if bok {
+		c.Before = redact(path, bv)
+	}
+	if aok {
+		c.After = redact(path, av)
+	}
+	*out = append(*out, c)
+}
+
+// redact returns v with every secret-looking value replaced, v itself included when
+// path names a secret.
+func redact(path string, v any) any {
+	if path != "" && secretField(path) {
+		return Redacted
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return v
+	}
+	cp := make(map[string]any, len(m))
+	for k, x := range m {
+		p := k
+		if path != "" {
+			p = path + "." + k
+		}
+		cp[k] = redact(p, x)
+	}
+	return cp
 }
 
 func jsonEqual(a, b any) bool {

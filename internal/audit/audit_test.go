@@ -48,13 +48,35 @@ func TestDiff(t *testing.T) {
 }
 
 func TestDiffAddedAndRemoved(t *testing.T) {
-	got, _ := Diff(doc{Hour: 3}, doc{Hour: 3, Engines: map[string]engine{"kopia": {Keep: 5}}})
-	if len(got) != 1 || got[0].Field != "engines.kopia.keep" || got[0].Before != nil || got[0].After != float64(5) {
+	// A new entry is one change carrying its whole value, secrets redacted inside it.
+	got, _ := Diff(doc{Hour: 3}, doc{Hour: 3, Engines: map[string]engine{"kopia": {Keep: 5, Password: "p"}}})
+	if fmt.Sprint(got) != fmt.Sprint([]Change{{Field: "engines", Before: nil,
+		After: map[string]any{"kopia": map[string]any{"keep": float64(5), "password": Redacted}}}}) {
 		t.Errorf("added: %+v", got)
 	}
 	got, _ = Diff(doc{Hour: 3}, doc{Hour: 3})
 	if len(got) != 0 {
 		t.Errorf("identical: %+v", got)
+	}
+}
+
+// The chris.nsl.sh switch-off, as holyhorse's backup.json recorded it: kopia's
+// `enabled` went from unset (inherit) to false, and a local entry appeared switched
+// off. Unset and false are different settings and both must show.
+func TestDiffUnsetToFalseIsAChange(t *testing.T) {
+	no := false
+	before := doc{Engines: map[string]engine{"kopia": {Keep: 0}}}
+	after := doc{Engines: map[string]engine{"kopia": {Enabled: &no}, "local": {Enabled: &no}}}
+	got, err := Diff(before, after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Change{
+		{Field: "engines.kopia.enabled", Before: nil, After: false},
+		{Field: "engines.local", Before: nil, After: map[string]any{"enabled": false}},
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("Diff =\n %v\nwant\n %v", got, want)
 	}
 }
 

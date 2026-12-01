@@ -147,7 +147,33 @@ func TestAdminApprovalIsAudited(t *testing.T) {
 	if w.Source != audit.SourceAdmin || w.Route != "POST /backup/engines/kopia/approve" {
 		t.Errorf("who = %+v", w)
 	}
-	if len(got[0].Changes) != 1 || got[0].Changes[0].Field != "engines.kopia.approved" {
-		t.Errorf("changes = %+v", got[0].Changes)
+	// The engine had no entry before: one change carrying the new entry, approval in it.
+	if c := got[0].Changes; len(c) != 1 || !strings.HasPrefix(c[0].Field, "engines") ||
+		!strings.Contains(audit.Summary(c), "ghcr.io/yundera/maison-kopia-engine") {
+		t.Errorf("changes = %+v", c)
+	}
+}
+
+// What holyhorse showed on the first live try: unticking "Use this destination" sends
+// enabled:false for an engine whose enabled was unset. That is the change the trail is
+// for, and it must be recorded.
+func TestSwitchingADestinationOffIsAudited(t *testing.T) {
+	cfg := config.Config{DataRoot: t.TempDir(), AssertionSecret: testAssertionKey, AssertionAudience: brand.Slug}
+	h := New(cfg, fstest.MapFS{"index.html": {Data: []byte("<!doctype html>")}})
+	gate := map[string]string{gateauth.Header: assertion(t, testAssertionKey, brand.Slug)}
+
+	putBackupConfig(t, h, `{"hour":3,"minute":30,"engines":{"kopia":{}}}`, gate)
+	putBackupConfig(t, h, `{"hour":3,"minute":30,"engines":{"kopia":{"enabled":false},"local":{"enabled":false}}}`, gate)
+
+	got := readAudit(t, cfg)
+	if len(got) == 0 {
+		t.Fatal("switching destinations off left no audit entry")
+	}
+	s := audit.Summary(got[0].Changes)
+	if !strings.Contains(s, "engines.kopia.enabled ∅→false") || !strings.Contains(s, `engines.local ∅→{"enabled":false`) {
+		t.Errorf("newest entry = %s", s)
+	}
+	if !got[0].Who.Verified || got[0].Who.User != "alice" {
+		t.Errorf("who = %+v", got[0].Who)
 	}
 }
