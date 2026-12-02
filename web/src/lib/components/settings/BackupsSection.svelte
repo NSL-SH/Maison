@@ -74,6 +74,7 @@
   import BackupRows from '../BackupRows.svelte'
   import RunPanel from './RunPanel.svelte'
   import UserDataCard from './UserDataCard.svelte'
+  import InfoTip from '../InfoTip.svelte'
 
   /** A plain deep copy of a value that may be reactive.
    *
@@ -787,7 +788,7 @@
 </script>
 
 <header class="head">
-  <h3>{$t('backups')}</h3>
+  <h3>{$t('backups')}<InfoTip text={$t('backup_info_what')} /></h3>
   <p class="hint">{$t('backups_hint')}</p>
 </header>
 
@@ -999,7 +1000,7 @@
         <dd>{active.offsite ? $t('backup_survives_yes') : $t('backup_survives_no')}</dd>
       </div>
       <div>
-        <dt>{$t('backup_prop_encryption')}</dt>
+        <dt>{$t('backup_prop_encryption')}{#if activeInfo?.encrypted}<InfoTip text={$t('backup_info_encryption')} />{/if}</dt>
         <dd>
           <!-- Three states, not two. "Not encrypted" is true of the local engine and
                false of a repository engine that merely has no repository yet — saying
@@ -1009,6 +1010,15 @@
           {:else}{$t('backup_encrypted_no_key')}{/if}
         </dd>
       </div>
+      {#if activeInfo?.storage_url}
+        <div>
+          <dt>{$t('backup_prop_storage')}<InfoTip text={$t('backup_info_storage')} /></dt>
+          <dd>
+            {activeInfo.name ?? active.engine} ·
+            <a href={activeInfo.storage_url} target="_blank" rel="noopener noreferrer">{$t('backup_storage_link')}</a>
+          </dd>
+        </div>
+      {/if}
     </dl>
 
     <!-- Whether this engine is used. One switch rather than the single "default engine"

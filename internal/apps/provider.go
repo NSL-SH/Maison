@@ -249,6 +249,12 @@ type EngineStatus struct {
 	// reported only while the engine is not configured. Empty means no such place.
 	SetupURL string
 
+	// StorageURL is the page where the storage's provider shows it: its size, what is
+	// included and what it costs. Host-written in state.json like SetupURL, reported
+	// whatever the engine's state, because it describes the space, not the engine.
+	// Empty means the storage is the owner's own (a self-hosted bucket), so no link.
+	StorageURL string
+
 	// NeedsApproval is true for an engine the box has but the owner has not enabled: its
 	// app is installed and declares an adapter, and nothing will be run in it until
 	// someone says so. Neither Configured nor Connected is meaningful beside it — nobody

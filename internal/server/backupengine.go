@@ -361,6 +361,10 @@ type engineInfo struct {
 	// apps.EngineStatus.SetupURL.
 	SetupURL string `json:"setup_url,omitempty"`
 
+	// StorageURL is the storage provider's page about it (size, included space, price).
+	// Absent, the page offers no link. See apps.EngineStatus.StorageURL.
+	StorageURL string `json:"storage_url,omitempty"`
+
 	// NeedsSecret is provisioned, empty storage waiting for the owner to choose the
 	// password its repository will be created with. See apps.EngineStatus.NeedsSecret.
 	NeedsSecret bool `json:"needs_secret"`
@@ -403,7 +407,7 @@ func (s *Server) handleBackupStatus(w http.ResponseWriter, r *http.Request) {
 		st := p.Status(r.Context())
 		info.Connected, info.Detail, info.Name = st.Connected, st.Detail, st.Label
 		info.NeedsRecovery, info.RecoveryHelpURL = st.NeedsRecovery, st.RecoveryHelpURL
-		info.SetupURL = st.SetupURL
+		info.SetupURL, info.StorageURL = st.SetupURL, st.StorageURL
 		info.CanRecover = canRecover(p)
 		info.NeedsSecret, info.CanInit = st.NeedsSecret, canInit(p)
 		// Resolved for this engine alone. Provisioned{} is empty because nothing

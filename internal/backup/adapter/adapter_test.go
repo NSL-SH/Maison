@@ -286,12 +286,13 @@ func TestReadStateCarriesTheRecoveryHelpURL(t *testing.T) {
 	if err := os.MkdirAll(p.dir(), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	body := `{"label":"Yundera Backup Storage","recoveryHelpUrl":"https://app.example/dashboard/backup"}`
+	body := `{"label":"Yundera Backup Storage","recoveryHelpUrl":"https://app.example/dashboard/backup","storageUrl":"https://app.example/dashboard/#/backup"}`
 	if err := os.WriteFile(filepath.Join(p.dir(), "state.json"), []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	st := p.readState()
-	if st.Label != "Yundera Backup Storage" || st.RecoveryHelpURL != "https://app.example/dashboard/backup" {
+	if st.Label != "Yundera Backup Storage" || st.RecoveryHelpURL != "https://app.example/dashboard/backup" ||
+		st.StorageURL != "https://app.example/dashboard/#/backup" {
 		t.Errorf("state = %+v", st)
 	}
 }

@@ -176,6 +176,8 @@ type repoState struct {
 	RecoveryHelpURL string `json:"recoveryHelpUrl,omitempty"`
 	// SetupURL is where to choose the storage when there is none (apps.EngineStatus.SetupURL).
 	SetupURL string `json:"setupUrl,omitempty"`
+	// StorageURL is the provider's page about this storage (apps.EngineStatus.StorageURL).
+	StorageURL string `json:"storageUrl,omitempty"`
 }
 
 func (p *Provider) readState() repoState {
@@ -239,7 +241,7 @@ func (p *Provider) probe(ctx context.Context) apps.EngineStatus {
 	var ws wireStatus
 	raw, err := p.callRaw(ctx, statusTimeout, nil, "status")
 	if err != nil {
-		st := apps.EngineStatus{Label: state.Label, RecoveryHelpURL: state.RecoveryHelpURL, Detail: err.Error()}
+		st := apps.EngineStatus{Label: state.Label, RecoveryHelpURL: state.RecoveryHelpURL, StorageURL: state.StorageURL, Detail: err.Error()}
 		// "Not configured" is still read for a recovery flag. The protocol has the
 		// adapter answer needsRecovery with exit 0, but an adapter that also exits 10
 		// for it is saying something true, and collapsing it to plain "not configured"
@@ -259,7 +261,7 @@ func (p *Provider) probe(ctx context.Context) apps.EngineStatus {
 		return st
 	}
 	if err := unmarshalResult(raw, &ws); err != nil {
-		return apps.EngineStatus{Label: state.Label, RecoveryHelpURL: state.RecoveryHelpURL, Detail: err.Error()}
+		return apps.EngineStatus{Label: state.Label, RecoveryHelpURL: state.RecoveryHelpURL, StorageURL: state.StorageURL, Detail: err.Error()}
 	}
 	// A repository that already holds backups is never one to create: recovery wins if
 	// an engine ever says both, and a configured engine has nothing left to create.
@@ -278,6 +280,7 @@ func (p *Provider) probe(ctx context.Context) apps.EngineStatus {
 		NeedsSecret:     needsSecret,
 		RecoveryHelpURL: state.RecoveryHelpURL,
 		SetupURL:        setupURL,
+		StorageURL:      state.StorageURL,
 	}
 }
 

@@ -1223,6 +1223,10 @@ a `needs-recovery` marker; from then on the engine's `status` answers `needsReco
   leads with it, and the engine's tab shows a key field in place of the key block. The field is
   offered only when the adapter declares `Caps.Recover`; an older adapter hides it. A link to
   start fresh appears when the host wrote a `recoveryHelpUrl` into `state.json`.
+- **The storage's own page.** A host-written `storageUrl` in `state.json` (the provider's page
+  about the space: its included size, usage and price) shows as a "Storage" row with a link on
+  the engine's tab, whatever the engine's state. Absent for the owner's own storage. Maison never
+  shows a price itself: the provider decides it, and its page is the one place that knows it.
 - **`POST /api/backup/engines/{id}/recover`** with `{key}`, or `maison backup recover <engine>`
   with the key on stdin over the admin socket. Maison writes the key to
   `repository.password.candidate` (0600) in the engine directory — beside `.next` and `.initial`,

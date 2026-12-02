@@ -64,6 +64,9 @@ export interface EngineInfo {
   /** Where to choose this engine's storage when it has none — on a PCS whose owner
    *  unbound its backup space, the dashboard page that binds one. Absent, no link. */
   setup_url?: string
+  /** The storage provider's page about this storage: its space, usage and price.
+   *  Host-written (state.json storageUrl); absent for the owner's own storage. */
+  storage_url?: string
   /** Provisioned, empty storage waiting for the owner to choose the password its
    *  repository will be created with. Nothing is lost and nothing is backed up there
    *  until they do. */
