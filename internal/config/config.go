@@ -139,6 +139,12 @@ type Config struct {
 	// default "maison".
 	AssertionAudience string
 
+	// OSStatusFile is the host's OS-update status, a JSON file the deployment's
+	// nightly self-check writes (OS_STATUS_FILE, a path inside this container).
+	// Served without a login at /status/os for an uptime monitor; empty, that route
+	// does not exist. See internal/server/osstatus.go and docs/config.md.
+	OSStatusFile string
+
 	// Auth is MAISON_AUTH: "builtin" turns on Maison's own sign-in and OpenID
 	// Connect provider (internal/idp) for a standalone box, which then needs no gate
 	// and no identity provider of its own. Empty keeps the behaviour above (the gate's
@@ -225,6 +231,8 @@ func FromEnv() Config {
 
 		AssertionSecret:   strings.TrimSpace(os.Getenv("IDENTITY_ASSERTION_SECRET")),
 		AssertionAudience: envOr("IDENTITY_ASSERTION_AUDIENCE", brand.Slug),
+
+		OSStatusFile: strings.TrimSpace(os.Getenv("OS_STATUS_FILE")),
 
 		Auth:        strings.ToLower(strings.TrimSpace(os.Getenv("MAISON_AUTH"))),
 		PublicURL:   strings.TrimSpace(os.Getenv("MAISON_PUBLIC_URL")),

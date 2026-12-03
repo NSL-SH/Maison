@@ -562,6 +562,12 @@ func New(cfg config.Config, uiFS fs.FS) http.Handler {
 	r.Use(middleware.Recoverer)
 
 	r.Get("/ping", s.handlePing)
+	// The host's OS-update state for an uptime monitor (osstatus.go). Outside /api
+	// and requireGate on purpose: the monitor has no login. Only when the
+	// deployment says where the file is.
+	if cfg.OSStatusFile != "" {
+		r.Get("/status/os", s.handleOSStatus)
+	}
 	if s.idp != nil {
 		// The built-in provider and its pages. Reachable without a session: it is
 		// where a session comes from (builtinOpen).

@@ -327,6 +327,7 @@ These do not ask for it:
 
 - `/ping`, the SPA's files and the PWA surface. They carry no state, and the gate
   passes the manifest and icons without a session anyway.
+- `/status/os`, when `OS_STATUS_FILE` is set ([below](#the-hosts-os-update-state-os_status_file)).
 - The launch page, its probe and its start button on a stopped app's own host (the
   launch gate). The visitor there has not reached the dashboard. This is what a
   stopped app shows before any login.
@@ -367,6 +368,29 @@ decisions: [`standalone-oidc-study.md`](./standalone-oidc-study.md).
 - **No domain** (ports mode): the apps share the dashboard's host, so browsers send them its
   session cookie. Allowed, with the standing incident `auth.shared-cookies` until the box gets
   a domain or an external provider.
+
+## The host's OS-update state (`OS_STATUS_FILE`)
+
+For an operator's uptime monitor. The deployment's nightly self-check writes a small JSON
+file about the host's updates (the mesh template: `ensure-os-up-to-date.sh`, to
+`/DATA/AppData/mesh/data/os-updates/status.json`), and `OS_STATUS_FILE` tells Maison where
+it is. Maison then answers `GET /status/os` with no login, always 200:
+
+```json
+{"state": "ok", "checked_at": "2026-12-03T03:04:11Z"}
+```
+
+`state` is `ok` or a comma-separated list of reasons: `new-major` (Docker shipped a major
+newer than the one the template holds), `patch-lag` (a patch of the held major is out and
+still not installed), `new-debian` (Debian stable is newer than the host), `off`
+(`MESH_OS_UPDATES=off`), `unmanaged` (not Debian). Maison adds `stale` when the last check
+is over 36 hours old (the nightly run has stopped) and `unknown` when the file is missing,
+unreadable or says anything off that list. Nothing else from the file is relayed: every box
+answers on this path, so the answer carries no versions and no free text.
+
+A monitor checks `state == "ok"`. The gate in front of Maison has to let the path through
+(`ALLOWED_PATHS=status/os`; `health` is reserved by AppShield). Unset, the route does not
+exist.
 
 ## The `X-Maison-Auth` response header
 
