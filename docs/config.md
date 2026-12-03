@@ -383,7 +383,8 @@ it is. Maison then answers `GET /status/os` with no login, always 200:
 `state` is `ok` or a comma-separated list of reasons: `new-major` (Docker shipped a major
 newer than the one the template holds), `patch-lag` (a patch of the held major is out and
 still not installed), `new-debian` (Debian stable is newer than the host), `off`
-(`MESH_OS_UPDATES=off`), `unmanaged` (not Debian). Maison adds `stale` when the last check
+(`MESH_OS_UPDATES=off`), `unmanaged` (no apt to compare with; an Ubuntu host reports the
+Docker-major check alone). Maison adds `stale` when the last check
 is over 36 hours old (the nightly run has stopped) and `unknown` when the file is missing,
 unreadable or says anything off that list. Nothing else from the file is relayed: every box
 answers on this path, so the answer carries no versions and no free text.

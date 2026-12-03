@@ -39,7 +39,7 @@ var osStatusWords = map[string]bool{
 	"patch-lag":  true, // a patch of the pinned major is out and still not installed
 	"new-debian": true, // Debian stable is a newer release than the host's
 	"off":        true, // MESH_OS_UPDATES=off: the owner patches the box
-	"unmanaged":  true, // not Debian: updates are left to the distro
+	"unmanaged":  true, // no apt index to compare with
 }
 
 // osStatusNow is the clock, swapped in tests.
