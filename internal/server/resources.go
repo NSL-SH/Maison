@@ -184,6 +184,59 @@ func (s *Server) handleAppHistory(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// maxAppsHistoryPoints bounds the per-app series of the bulk read: it feeds a
+// sparkline per row, not a chart.
+const maxAppsHistoryPoints = 120
+
+// appsHistoryResponse is GET /api/system/apphistory: every installed app's
+// recorded CPU and memory over one window, for the Resources page's Apps tab. One
+// request rather than one per row; folder sizes are left out (the tab takes those
+// from the storage scan).
+type appsHistoryResponse struct {
+	From      int64                        `json:"from"`
+	To        int64                        `json:"to"`
+	StepMs    int64                        `json:"step_ms"`
+	Apps      map[string][]metrics.AppSpan `json:"apps"`
+	Enabled   bool                         `json:"enabled"`
+	Recording bool                         `json:"recording"`
+}
+
+func (s *Server) handleAppsHistory(w http.ResponseWriter, r *http.Request) {
+	if s.appHistory == nil || s.apps == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "history unavailable"})
+		return
+	}
+	q := r.URL.Query()
+	to := parseMillis(q.Get("to"), time.Now())
+	from := parseMillis(q.Get("from"), to.Add(-time.Hour))
+	if !from.Before(to) {
+		from = to.Add(-time.Hour)
+	}
+	points := 60
+	if n, err := strconv.Atoi(q.Get("points")); err == nil && n > 0 {
+		points = min(n, maxAppsHistoryPoints)
+	}
+	resp := appsHistoryResponse{
+		From:      from.UnixMilli(),
+		To:        to.UnixMilli(),
+		StepMs:    max(metrics.Step(from, to, points), s.appHistory.Step()).Milliseconds(),
+		Apps:      map[string][]metrics.AppSpan{},
+		Enabled:   s.settings.HistoryEnabled(),
+		Recording: s.appHistory.Recording(),
+	}
+	if resp.Enabled && resp.Recording {
+		list, _ := s.apps.List(r.Context())
+		for _, a := range list {
+			usage, _, err := s.appHistory.Read(a.ID, from, to)
+			if err != nil || len(usage) == 0 {
+				continue
+			}
+			resp.Apps[a.ID] = metrics.DownsampleApp(usage, from, to, points)
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
 // appSizesEvery is how often each app's data folder is measured for its history.
 const appSizesEvery = 24 * time.Hour
 

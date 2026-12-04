@@ -1,6 +1,8 @@
 <script lang="ts">
   /**
-   * Settings › Resources › Storage — where the disk went, and giving some back.
+   * Settings › Resources › Disk — where the disk went, and giving some back. The
+   * Disk tab is this plus the live I/O graphs, which the parent passes in as
+   * `activity` and which render right under the disk overview.
    *
    * The split is the one an operator asks about: their data (everything under the
    * data root, walked like `du`) against the system (what the rest of the same disk
@@ -8,11 +10,12 @@
    * disk, which is what makes "used − data" mean "system"; when it is a disk of its
    * own the page says so and does not invent a system share.
    *
-   * The cleanup below it is deliberately not `docker system prune --all` — see
-   * internal/cleanup. The routine clean is one button because nothing it removes is
+   * The cleanup below it is `docker system prune --all --volumes` less two things —
+   * stopped containers, which are switched-off apps, and anything an installed app
+   * names; see internal/cleanup. The routine clean is one button because nothing it removes is
    * anyone's state; orphans are listed and ticked, because removing one is final.
    */
-  import { onMount } from 'svelte'
+  import { onMount, type Snippet } from 'svelte'
   import {
     fetchStorage,
     startScan,
@@ -30,11 +33,14 @@
   const STALE_MS = 60 * 60 * 1000
   const APPS_SHOWN = 8
 
+  let { activity = undefined as Snippet | undefined } = $props()
+
   let usage = $state<StorageUsage | null>(null)
   let clean = $state<CleanupState | null>(null)
   let error = $state('')
   let showAllApps = $state(false)
   let showImages = $state(false)
+  let showVolumes = $state(false)
   let picked = $state<Record<string, boolean>>({})
   let confirming = $state(false)
 
@@ -155,11 +161,14 @@
   // ─── cleanup ────────────────────────────────────────────────────────────────
 
   const running = $derived(clean?.run.status === 'running')
-  const reclaim = $derived((clean?.plan.images_bytes ?? 0) + (clean?.reclaimable_cache_bytes ?? 0))
+  const reclaim = $derived(
+    (clean?.plan.images_bytes ?? 0) + (clean?.plan.volumes_bytes ?? 0) + (clean?.reclaimable_cache_bytes ?? 0),
+  )
   const nothingToClean = $derived(
     !!clean &&
       clean.plan.images.length === 0 &&
       clean.plan.networks.length === 0 &&
+      clean.plan.volumes.length === 0 &&
       clean.reclaimable_cache_bytes === 0,
   )
   const pickedKeys = $derived(Object.keys(picked).filter((k) => picked[k]))
@@ -244,6 +253,8 @@
     {/if}
   </section>
 
+  {@render activity?.()}
+
   {#if usage.data.top.length}
     <section class="block">
       <h4>{$t('storage_whats_in', { path: usage.data_root })}</h4>
@@ -326,8 +337,29 @@
           </li>
         {/if}
         <li>{$t('storage_plan_cache', { size: renderSize(clean.reclaimable_cache_bytes) })}</li>
+        <li>
+          {$t('storage_plan_volumes', { count: String(clean.plan.volumes.length), size: renderSize(clean.plan.volumes_bytes) })}
+          {#if clean.plan.volumes.length}
+            <button class="link" onclick={() => (showVolumes = !showVolumes)}>
+              {showVolumes ? $t('storage_hide') : $t('storage_details')}
+            </button>
+          {/if}
+        </li>
+        {#if showVolumes}
+          <li class="details">
+            {#each clean.plan.volumes as v (v.name)}
+              <div class="row">
+                <span class="mono name">{v.project ? `${v.project} · ${v.name}` : v.name}</span>
+                <span class="num">{v.bytes ? renderSize(v.bytes) : '—'}</span>
+              </div>
+            {/each}
+          </li>
+        {/if}
         <li>{$t('storage_plan_networks', { count: String(clean.plan.networks.length) })}</li>
         <li class="kept">{$t('storage_plan_kept', { count: String(clean.plan.images_kept) })}</li>
+        {#if clean.plan.volumes_kept}
+          <li class="kept">{$t('storage_plan_volumes_kept', { count: String(clean.plan.volumes_kept) })}</li>
+        {/if}
       </ul>
       <div class="run">
         <button class="btn primary" disabled={running || nothingToClean || !!clean.blocked} onclick={onClean}>
@@ -347,6 +379,7 @@
               {$t('storage_clean_result', {
                 images: String(clean.run.images),
                 networks: String(clean.run.networks),
+                volumes: String(clean.run.volumes ?? 0),
               })}
             {/if}
             {#if clean.run.freed_bytes > 0}

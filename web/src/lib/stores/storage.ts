@@ -76,8 +76,12 @@ export interface CleanupPlan {
   images: { id: string; tags: string[] | null; bytes: number }[]
   images_bytes: number
   networks: { id: string; name: string }[]
+  /** Volumes no container mounts and no installed app owns. */
+  volumes: { name: string; project?: string; bytes: number }[]
+  volumes_bytes: number
   orphans: Orphan[]
   images_kept: number
+  volumes_kept: number
 }
 
 export interface CleanupRun {
@@ -87,6 +91,7 @@ export interface CleanupRun {
   finished_at?: string
   images: number
   networks: number
+  volumes: number
   containers: number
   build_cache_bytes: number
   freed_bytes: number
@@ -104,7 +109,8 @@ export const fetchStorage = () => api.get<StorageUsage>('/api/system/storage')
 export const startScan = () => api.post<DataScan>('/api/system/storage/scan')
 export const fetchCleanup = () => api.get<CleanupState>('/api/system/cleanup')
 
-/** A container no app accounts for (Settings › Resources › Apps). Read-only. */
+/** A container no app accounts for (Settings › Resources › Apps). The owner can
+ *  stop or remove one; nothing else. */
 export interface UntrackedContainer {
   id: string
   name: string
@@ -114,9 +120,15 @@ export interface UntrackedContainer {
   /** Compose labels; absent for a container started with a plain `docker run`. */
   project?: string
   service?: string
+  /** Maison's own container or its compose project: no action is offered. */
+  dashboard?: boolean
 }
 
 export const fetchUntracked = () => api.get<UntrackedContainer[]>('/api/system/containers/untracked')
+export const stopUntracked = (id: string) =>
+  api.post<{ status: string }>(`/api/system/containers/untracked/${encodeURIComponent(id)}/stop`)
+export const removeUntracked = (id: string) =>
+  api.post<{ status: string }>(`/api/system/containers/untracked/${encodeURIComponent(id)}/remove`)
 export const runCleanup = () => api.post<CleanupRun>('/api/system/cleanup')
 export const removeOrphans = (keys: string[]) =>
   api.post<CleanupRun>('/api/system/cleanup/orphans', { keys })

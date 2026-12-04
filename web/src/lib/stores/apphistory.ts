@@ -32,3 +32,19 @@ export const fetchAppHistory = (id: string, from: number, to: number, points = 5
   api.get<AppHistory>(
     `/api/apps/${encodeURIComponent(id)}/history?from=${from}&to=${to}&points=${points}`,
   )
+
+/** GET /api/system/apphistory — every installed app's recorded usage over one
+ *  window, for the sparklines of Settings › Resources › Apps. An app with nothing
+ *  recorded in the window is absent; `recording` false (or `enabled` false) means
+ *  nothing is recorded on this box, and the tab draws from the live channel only. */
+export interface AppsHistory {
+  from: number
+  to: number
+  step_ms: number
+  apps: Record<string, AppSpan[]>
+  enabled: boolean
+  recording: boolean
+}
+
+export const fetchAppsHistory = (from: number, to: number, points = 60) =>
+  api.get<AppsHistory>(`/api/system/apphistory?from=${from}&to=${to}&points=${points}`)

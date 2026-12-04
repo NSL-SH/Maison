@@ -9,8 +9,8 @@ import (
 
 // Untracked is a container no app accounts for: a compose project Maison neither
 // installed nor recognises (no x-casaos or x-compose-app), or a container started
-// outside Compose altogether. Listed for completeness only — Maison never acts on
-// one, since there is no app whose lifecycle it would be acting within.
+// outside Compose altogether. Maison runs no app lifecycle on one; the owner can
+// only stop or remove it, one container at a time (server/untracked.go).
 type Untracked struct {
 	ID    string `json:"id"` // short (12-char) id, as `docker ps` prints it
 	Name  string `json:"name"`
@@ -23,6 +23,10 @@ type Untracked struct {
 	// started with a plain `docker run`.
 	Project string `json:"project,omitempty"`
 	Service string `json:"service,omitempty"`
+	// Dashboard marks Maison's own container and the rest of its compose project.
+	// The page offers no action on one, and the server refuses any (set by the
+	// server, which knows its own container id).
+	Dashboard bool `json:"dashboard,omitempty"`
 }
 
 // Untracked lists every container on the host that belongs to no app in the

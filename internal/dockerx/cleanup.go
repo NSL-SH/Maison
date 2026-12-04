@@ -7,7 +7,9 @@ import (
 	"github.com/docker/docker/api/types"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/image"
+	"github.com/docker/docker/api/types/mount"
 	"github.com/docker/docker/api/types/network"
+	"github.com/docker/docker/api/types/volume"
 )
 
 // The reads and removals behind Settings › Resources › Storage. Each one is the
@@ -46,6 +48,9 @@ type ContainerInfo struct {
 	// Networks are the ids of every network the container is attached to. A
 	// stopped container keeps these, and starting it again fails if one is gone.
 	Networks []string
+	// Volumes are the names of the Docker volumes the container mounts. A stopped
+	// container keeps them, and so keeps them in use.
+	Volumes []string
 	// SizeRw is the container's writable layer. Only DiskUsage fills it.
 	SizeRw int64
 }
@@ -58,6 +63,13 @@ type NetworkInfo struct {
 	Labels map[string]string
 }
 
+// VolumeInfo is one Docker volume.
+type VolumeInfo struct {
+	Name   string
+	Driver string
+	Labels map[string]string
+}
+
 // DiskUsage is Docker's own accounting of what it holds on disk.
 type DiskUsage struct {
 	Images     []ImageInfo
@@ -67,6 +79,9 @@ type DiskUsage struct {
 	LayersSize   int64
 	VolumesBytes int64
 	VolumesCount int
+	// VolumeSizes is each local volume's size by name; a volume the daemon did not
+	// size is absent.
+	VolumeSizes map[string]int64
 	// BuildCacheBytes is the whole build cache; BuildCacheReclaimable the part no
 	// running build holds.
 	BuildCacheBytes       int64
@@ -81,7 +96,7 @@ func (c *Client) DiskUsage(ctx context.Context) (DiskUsage, error) {
 	if err != nil {
 		return DiskUsage{}, err
 	}
-	out := DiskUsage{LayersSize: du.LayersSize}
+	out := DiskUsage{LayersSize: du.LayersSize, VolumeSizes: map[string]int64{}}
 	for _, im := range du.Images {
 		if im == nil {
 			continue
@@ -103,6 +118,7 @@ func (c *Client) DiskUsage(ctx context.Context) (DiskUsage, error) {
 		out.VolumesCount++
 		if v.UsageData != nil && v.UsageData.Size > 0 {
 			out.VolumesBytes += v.UsageData.Size
+			out.VolumeSizes[v.Name] = v.UsageData.Size
 		}
 	}
 	for _, b := range du.BuildCache {
@@ -154,6 +170,12 @@ func containerInfo(ct types.Container) ContainerInfo {
 			}
 		}
 	}
+	var vols []string
+	for _, m := range ct.Mounts {
+		if m.Type == mount.TypeVolume && m.Name != "" {
+			vols = append(vols, m.Name)
+		}
+	}
 	return ContainerInfo{
 		ID:          ct.ID,
 		Name:        name,
@@ -165,6 +187,7 @@ func containerInfo(ct types.Container) ContainerInfo {
 		WorkingDir:  ct.Labels[labelWorkingDir],
 		ConfigFiles: ct.Labels[labelConfigFile],
 		Networks:    nets,
+		Volumes:     vols,
 	}
 }
 
@@ -205,6 +228,34 @@ func (c *Client) Networks(ctx context.Context) ([]NetworkInfo, error) {
 		out = append(out, NetworkInfo{ID: n.ID, Name: n.Name, Scope: n.Scope, Labels: n.Labels})
 	}
 	return out, nil
+}
+
+// Volumes lists every volume.
+func (c *Client) Volumes(ctx context.Context) ([]VolumeInfo, error) {
+	list, err := c.cli.VolumeList(ctx, volume.ListOptions{})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]VolumeInfo, 0, len(list.Volumes))
+	for _, v := range list.Volumes {
+		if v == nil {
+			continue
+		}
+		out = append(out, VolumeInfo{Name: v.Name, Driver: v.Driver, Labels: v.Labels})
+	}
+	return out, nil
+}
+
+// RemoveVolume removes one volume. Never forced: the daemon refuses a volume a
+// container in any state mounts, which is the guard against a race with an
+// install that created one since the plan was made.
+func (c *Client) RemoveVolume(ctx context.Context, name string) error {
+	return c.cli.VolumeRemove(ctx, name, false)
+}
+
+// StopContainer stops one container, with the daemon's default grace period.
+func (c *Client) StopContainer(ctx context.Context, id string) error {
+	return c.cli.ContainerStop(ctx, id, container.StopOptions{})
 }
 
 // RemoveImage removes one image reference — a tag, or an id for an untagged image.

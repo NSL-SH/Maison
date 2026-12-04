@@ -84,6 +84,9 @@ type storageDocker struct {
 	BuildCacheBytes  int64 `json:"build_cache_bytes"`
 	TotalBytes       int64 `json:"total_bytes"`
 	ReclaimableCache int64 `json:"reclaimable_cache_bytes"`
+
+	// volumeSizes is each volume's size, for the cleanup plan's figures.
+	volumeSizes map[string]int64
 }
 
 // storageResponse is GET /api/system/storage.
@@ -114,6 +117,7 @@ type CleanupRun struct {
 
 	Images     int `json:"images"`
 	Networks   int `json:"networks"`
+	Volumes    int `json:"volumes"`
 	Containers int `json:"containers"`
 	// BuildCacheBytes is what the daemon says the build-cache prune gave back.
 	BuildCacheBytes uint64 `json:"build_cache_bytes"`
@@ -214,6 +218,7 @@ func (s *Server) measureDocker() {
 		VolumesCount:     du.VolumesCount,
 		BuildCacheBytes:  du.BuildCacheBytes,
 		ReclaimableCache: du.BuildCacheReclaimable,
+		volumeSizes:      du.VolumeSizes,
 	}
 	for _, c := range du.Containers {
 		out.ContainersBytes += c.SizeRw
@@ -248,7 +253,7 @@ func (s *Server) handleGetCleanup(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleRunCleanup starts the routine clean: unused images, the build cache,
-// compose's leftover networks. It answers at once; the client polls GET.
+// compose's leftover networks, volumes no container mounts. It answers at once; the client polls GET.
 func (s *Server) handleRunCleanup(w http.ResponseWriter, r *http.Request) {
 	s.startCleanup(w, r, "clean", func(ctx context.Context, run *CleanupRun) {
 		s.cleanRoutine(ctx, run)
@@ -297,7 +302,7 @@ func (s *Server) startCleanup(w http.ResponseWriter, r *http.Request, kind strin
 			}
 		}
 		run.Status, run.FinishedAt = "done", time.Now()
-		if len(run.Errors) > 0 && run.Images+run.Networks+run.Containers == 0 && run.BuildCacheBytes == 0 {
+		if len(run.Errors) > 0 && run.Images+run.Networks+run.Volumes+run.Containers == 0 && run.BuildCacheBytes == 0 {
 			run.Status = "error"
 		}
 		st.setRun(run)
@@ -306,8 +311,8 @@ func (s *Server) startCleanup(w http.ResponseWriter, r *http.Request, kind strin
 			s.apps.InvalidateContainers()
 			s.broadcastApps()
 		}
-		log.Printf("cleanup %s: %d images, %d networks, %d containers, %d bytes freed, %d errors",
-			kind, run.Images, run.Networks, run.Containers, run.FreedBytes, len(run.Errors))
+		log.Printf("cleanup %s: %d images, %d networks, %d volumes, %d containers, %d bytes freed, %d errors",
+			kind, run.Images, run.Networks, run.Volumes, run.Containers, run.FreedBytes, len(run.Errors))
 	}()
 	writeJSON(w, http.StatusAccepted, run)
 }
@@ -377,14 +382,26 @@ func (s *Server) cleanupPlan(ctx context.Context) (cleanup.Plan, error) {
 	if err != nil {
 		return cleanup.Plan{}, err
 	}
+	volumes, err := s.dx.Volumes(ctx)
+	if err != nil {
+		return cleanup.Plan{}, err
+	}
 	keepProjects := map[string]bool{}
+	appProjects := map[string]bool{}
 	if s.apps != nil {
 		list, _ := s.apps.List(ctx)
 		for _, a := range list {
+			appProjects[a.ID] = true
 			if !a.Uninstallable {
 				keepProjects[a.ID] = true
 			}
 		}
+	}
+	// Sizes only label the plan, so the cached measurement will do; it is never
+	// waited for.
+	var volumeSizes map[string]int64
+	if df, _, _ := s.dockerUsage(); df != nil {
+		volumeSizes = df.volumeSizes
 	}
 	keep := map[string]bool{"pcs": true}
 	if s.cfg.AppEnv != nil {
@@ -396,6 +413,9 @@ func (s *Server) cleanupPlan(ctx context.Context) (cleanup.Plan, error) {
 		Images:       images,
 		Containers:   containers,
 		Networks:     networks,
+		Volumes:      volumes,
+		VolumeSizes:  volumeSizes,
+		AppProjects:  appProjects,
 		Referenced:   s.referencedImages(containers),
 		KeepProjects: keepProjects,
 		KeepNetworks: keep,
@@ -518,6 +538,13 @@ func (s *Server) cleanRoutine(ctx context.Context, run *CleanupRun) {
 			continue
 		}
 		run.Networks++
+	}
+	for _, v := range plan.Volumes {
+		if err := s.dx.RemoveVolume(ctx, v.Name); err != nil {
+			run.Errors = append(run.Errors, "volume "+v.Name+": "+err.Error())
+			continue
+		}
+		run.Volumes++
 	}
 	freed, err := s.dx.PruneBuildCache(ctx)
 	if err != nil {

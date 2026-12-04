@@ -35,7 +35,7 @@ func (s *Server) handleListApps(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleUntrackedContainers lists the containers no app accounts for (Settings ›
-// Resources › Apps). Read-only: there is no action on one to offer.
+// Resources › Apps). Stopping or removing one is handleUntrackedAction.
 func (s *Server) handleUntrackedContainers(w http.ResponseWriter, r *http.Request) {
 	if !s.requireApps(w) {
 		return
@@ -45,6 +45,7 @@ func (s *Server) handleUntrackedContainers(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
 	}
+	markDashboard(list, selfContainerID())
 	writeJSON(w, http.StatusOK, list)
 }
 

@@ -7,6 +7,14 @@ The page has four tabs — CPU, Network, Disk, Apps — and a range picker: **Li
 recorded window of 1 h / 24 h / 7 d / 30 d. Those two are different data sources, and the
 difference explains most of the design below.
 
+**Disk** is one tab for both questions about the disk: how full it is and what filled it
+(the data-root scan, Docker's share, the cleanup, orphaned containers), and how busy it is
+(the I/O graphs, slotted right under the disk overview), then the filesystem table and the
+benchmark. They used to be two tabs, Disk and Storage. See [The Disk tab](#the-disk-tab).
+
+**Apps** is one row per app with CPU and RAM drawn as sparklines, a Disk column, and the
+containers no app accounts for. See [The Apps tab](#the-apps-tab).
+
 | | Live | Recorded |
 |---|---|---|
 | Source | `resources` WebSocket channel | ring file on disk |
@@ -186,6 +194,62 @@ GET /api/apps/{id}/history?from=&to=&points=500
 
 ---
 
+## The Disk tab
+
+### Cleanup
+
+One button (`POST /api/system/cleanup`), planned in `internal/cleanup`. Measured against
+the two Docker prunes an operator would reach for:
+
+| | `docker system prune --all --volumes` | Maison's clean |
+|---|---|---|
+| Images no container uses | removed | removed, **unless an installed app's compose names it** (so `compose up` of a stopped or recreated app needs no re-pull) |
+| Build cache | removed | removed |
+| Networks | unused ones removed | compose's leftovers removed; one a *stopped* container is attached to is kept (Docker's prune does not count those, and the container then fails to start) |
+| Volumes | unused ones removed (`--all`: named too) | unused ones removed, named included — **less** a volume labelled with an installed app's compose project, or on a non-`local` driver |
+| Stopped containers | **removed** | **kept** — a stopped container is an app the owner switched off |
+
+Volumes are safe to take because store apps keep their data in a bind-mounted folder under
+`AppData`, never in a Docker volume (no app in the official store declares one). What does
+land in a volume is an image's `VOLUME` declaration the compose did not bind (an anonymous
+volume, left behind by every recreate) or a named volume of an app since removed. A volume
+a stopped container still mounts is in use, so it stays, as with Docker's own prune.
+
+Containers are the one thing the clean never removes. Those that are rubbish are listed
+under **Orphaned containers** (a project whose folder is gone, a stopped `docker run`) for
+the owner to tick.
+
+## The Apps tab
+
+### CPU and RAM sparklines
+
+No new sampling. A row's line comes from two sources that already exist:
+
+- **Recorded**: the per-app ring ([App history](#app-history)), read for every app in one
+  request (`GET /api/system/apphistory`). In **Live** its last twenty minutes seed the line,
+  so a row has a graph as soon as the tab opens; a recorded range draws from it alone.
+- **Live**: the `appstats` channel the tab already subscribes to, appended in the browser
+  as it arrives. On a box that records no app history (no `CGROUP_ROOT`, or recording off)
+  this is all there is, and the line starts when the tab opens. The tab says so.
+
+CPU is scaled to the row's own peak (floor 5 %): it is a share of the whole box, and a fixed
+0–100 scale would draw every app as a flat line.
+
+### Disk column
+
+Each app's folder, `AppData/<id>`, from the data-root scan the Disk tab runs (no walk of
+its own). Only that folder counts: media, downloads or any other path an app binds is not
+the app's. With the Disk column, installed apps that are not running are listed too: a
+stopped app still holds its data.
+
+### Untracked containers
+
+Containers no app accounts for. Maison runs no app lifecycle on one; the owner can **Stop**
+it or **Remove** it (twice-asked; anonymous volumes go with it, bind-mounted data stays).
+The server looks the id up in a list built at the moment of the request, so an app
+installed since the page loaded cannot be reached this way, and it refuses Maison's own
+container and the rest of its compose project (flagged `dashboard` in the list).
+
 ## HOST_PROC
 
 The stack mounts the host's `/proc` read-only at `/host/proc` and sets `HOST_PROC`.
@@ -305,6 +369,15 @@ DELETE /api/system/history                          discard the recording
 GET    /api/system/bench                            both benchmark slots
 POST   /api/system/bench/disk
 POST   /api/system/bench/network
+GET    /api/system/apphistory?from=&to=&points=60   every app's recorded CPU/RAM (≤120 points)
+GET    /api/system/storage                          disk split, data-root scan, Docker's share
+POST   /api/system/storage/scan
+GET    /api/system/cleanup                          the cleanup plan and the last run
+POST   /api/system/cleanup                          the routine clean (images, cache, networks, volumes)
+POST   /api/system/cleanup/orphans                  {keys:[…]}
+GET    /api/system/containers/untracked
+POST   /api/system/containers/untracked/{id}/stop
+POST   /api/system/containers/untracked/{id}/remove
 ```
 
 Plus the `resources` WebSocket channel, subscribe-gated like `apps` and `appstats`.

@@ -41,9 +41,11 @@
   import Sparkline from '../Sparkline.svelte'
   import AppUsageRows from '../AppUsageRows.svelte'
   import StorageTab from './StorageTab.svelte'
+  import { fetchAppsHistory, type AppsHistory } from '../../stores/apphistory'
+  import { fetchStorage, validTime } from '../../stores/storage'
   import UntrackedContainers from './UntrackedContainers.svelte'
 
-  type Tab = 'cpu' | 'network' | 'disk' | 'storage' | 'apps'
+  type Tab = 'cpu' | 'network' | 'disk' | 'apps'
   type Range = 'live' | '1h' | '24h' | '7d' | '30d'
 
   const RANGES: { key: Range; ms: number }[] = [
@@ -124,6 +126,107 @@
     if (tab !== 'apps') return
     return subscribeAppStats()
   })
+
+  // ─── per-app graphs and folder sizes (Apps tab) ─────────────────────────────
+  //
+  // Each row draws CPU and RAM as a sparkline rather than one instant figure. Two
+  // sources, the same split as the host graphs:
+  //
+  //   recorded  the per-app history ring (cgroup counters, one point a minute),
+  //             fetched in one request for every app. Live mode takes its last
+  //             twenty minutes as a seed, so a row has a line the moment the tab
+  //             opens; a recorded range draws from it alone.
+  //   live      the appstats channel the tab already subscribes to, appended here
+  //             as it arrives. On a box that records no app history this is all
+  //             there is, and the line starts when the tab opens.
+  //
+  // Nothing new is sampled for this: both sources already exist.
+  //
+  // Raw state, re-assigned whole: a deep proxy over 600 points per app would
+  // track every element for nothing.
+  type AppPoint = { at: number; value: number }
+  let appLive = $state.raw<Record<string, { cpu: AppPoint[]; mem: AppPoint[] }>>({})
+  let appRec = $state.raw<AppsHistory | null>(null)
+  let appDisk = $state.raw<Record<string, number> | null>(null)
+  let appDiskAt = $state('')
+
+  // Appended from the store subscription for the same reason as livePoints.
+  onMount(() =>
+    appStats.subscribe((snap) => {
+      if (!snap) return
+      const at = Date.now()
+      const next = { ...appLive }
+      for (const a of snap.apps) {
+        const cur = next[a.id] ?? { cpu: [], mem: [] }
+        next[a.id] = {
+          cpu: [...cur.cpu, { at, value: a.cpu_percent }].slice(-LIVE_MAX),
+          mem: [...cur.mem, { at, value: a.mem_usage }].slice(-LIVE_MAX),
+        }
+      }
+      appLive = next
+    }),
+  )
+
+  const SEED_MS = 20 * 60_000
+
+  $effect(() => {
+    if (tab !== 'apps') return
+    reloadKey
+    const ms = range === 'live' ? SEED_MS : RANGES.find((r) => r.key === range)!.ms
+    let cancelled = false
+    const load = async () => {
+      try {
+        const to = Date.now()
+        const got = await fetchAppsHistory(to - ms, to, range === 'live' ? 20 : 60)
+        if (!cancelled) appRec = got
+      } catch {
+        if (!cancelled) appRec = null // the rows fall back to the live line
+      }
+    }
+    void load()
+    const id = setInterval(load, 60_000)
+    return () => {
+      cancelled = true
+      clearInterval(id)
+    }
+  })
+
+  // Folder sizes come from the last disk scan (the Disk tab runs it), so opening
+  // this tab walks nothing.
+  $effect(() => {
+    if (tab !== 'apps') return
+    void fetchStorage()
+      .then((u) => {
+        appDisk = Object.fromEntries(u.data.apps.map((e) => [e.name, e.bytes]))
+        appDiskAt = validTime(u.data.finished_at)?.toLocaleString() ?? ''
+      })
+      .catch(() => (appDisk = null))
+  })
+
+  const appRecording = $derived(!!appRec?.recording && !!appRec?.enabled)
+
+  const appSeries = $derived.by(() => {
+    const out: Record<string, { cpu: AppPoint[]; mem: AppPoint[] }> = {}
+    const ids = new Set([...Object.keys(appRec?.apps ?? {}), ...(range === 'live' ? Object.keys(appLive) : [])])
+    for (const id of ids) {
+      const spans = appRec?.apps[id] ?? []
+      const live = range === 'live' ? appLive[id] : undefined
+      // The recorded seed stops where the live line starts, so the two never
+      // overlap in time.
+      const until = live?.cpu[0]?.at ?? Infinity
+      const seed = spans.map((s) => ({ at: Date.parse(s.at), cpu: s.cpu.avg, mem: s.mem.avg })).filter((p) => p.at < until)
+      out[id] = {
+        cpu: [...seed.map((p) => ({ at: p.at, value: p.cpu })), ...(live?.cpu ?? [])],
+        mem: [...seed.map((p) => ({ at: p.at, value: p.mem })), ...(live?.mem ?? [])],
+      }
+    }
+    return out
+  })
+
+  // A recorded point is a minute apart; live ones two seconds. The wider of the
+  // two keeps a seeded line joined to its live tail, and still breaks it across a
+  // real gap (a stopped app, the tab left for a while).
+  const appGapMs = $derived(Math.max(appRec?.step_ms ?? 0, range === 'live' ? 60_000 : 0) || 2_000)
 
   // Bumped to force a refetch of the current range (after deleting the history).
   // Re-assigning `range` to the same value would not do it: an effect sees only
@@ -264,25 +367,79 @@
   })
 </script>
 
+{#snippet activity()}
+  <!-- The disk I/O graphs, shown by StorageTab right under the disk overview. -->
+  {#if !d}
+    <p class="hint pad">{$t('loading')}</p>
+  {:else}
+    <h4 class="sect">{$t('resources_disk_activity')}</h4>
+    {#if recorded}
+      <div class="cards">
+        <div class="card">
+          <span class="k">{$t('resources_read')}</span>
+          <span class="v">{renderThroughput(hist?.spans.at(-1)?.disk_read)}</span>
+          <span class="sub">{$t('resources_all_devices')}</span>
+          <Sparkline points={recordedRate((s) => s.disk_read)} {gapMs} label="read" />
+        </div>
+        <div class="card">
+          <span class="k">{$t('resources_write')}</span>
+          <span class="v">{renderThroughput(hist?.spans.at(-1)?.disk_write)}</span>
+          <span class="sub">{$t('resources_all_devices')}</span>
+          <Sparkline
+            points={recordedRate((s) => s.disk_write)}
+            {gapMs}
+            color="var(--green)"
+            label="write"
+          />
+        </div>
+      </div>
+      <p class="hint pad">{$t('resources_summed_note')}</p>
+    {:else}
+      {#each d.disks as x (x.device)}
+        <section class="block">
+          <h4>{x.device}</h4>
+          <div class="cards">
+            <div class="card">
+              <span class="k">{$t('resources_read')}</span>
+              <span class="v">{renderThroughput(x.read_bps)}</span>
+              <span class="sub">{$t('resources_total')} {renderSize(x.read_bytes)}</span>
+              <Sparkline points={liveDisk(x.device, 0)} {gapMs} label="read" />
+            </div>
+            <div class="card">
+              <span class="k">{$t('resources_write')}</span>
+              <span class="v">{renderThroughput(x.write_bps)}</span>
+              <span class="sub">{$t('resources_total')} {renderSize(x.write_bytes)}</span>
+              <Sparkline
+                points={liveDisk(x.device, 1)}
+                {gapMs}
+                color="var(--green)"
+                label="write"
+              />
+            </div>
+          </div>
+        </section>
+      {/each}
+    {/if}
+  {/if}
+{/snippet}
+
 <div class="page">
   <header class="top">
     <div>
       <h3>{$t('resources')}</h3>
       <p class="hint">{$t('resources_hint')}</p>
     </div>
-    {#if tab !== 'storage'}
-      <div class="ranges">
-        {#each RANGES as r (r.key)}
-          <button class="range" class:active={range === r.key} onclick={() => (range = r.key)}>
-            {$t(`resources_range_${r.key}`)}
-          </button>
-        {/each}
-      </div>
-    {/if}
+    <div class="ranges">
+      {#each RANGES as r (r.key)}
+        <button class="range" class:active={range === r.key} onclick={() => (range = r.key)}>
+          {$t(`resources_range_${r.key}`)}
+        </button>
+      {/each}
+    </div>
   </header>
 
   <nav class="tabs">
-    {#each ['cpu', 'network', 'disk', 'storage', 'apps'] as const as key (key)}
+    {#each ['cpu', 'network', 'disk', 'apps'] as const as key (key)}
       <button class="tab" class:active={tab === key} onclick={() => (tab = key)}>
         {$t(`resources_tab_${key}`)}
       </button>
@@ -293,9 +450,70 @@
     <p class="error">{histError}</p>
   {/if}
 
-  {#if tab === 'storage'}
-    <!-- Not the live channel's: its own endpoints, its own polling. -->
-    <StorageTab />
+  {#if tab === 'disk'}
+    <!-- Disk and storage are one tab: where the space went and giving some back
+         (StorageTab, its own endpoints and polling), with the I/O graphs slotted
+         under the disk overview, then the filesystems and the benchmark. -->
+    <StorageTab {activity} />
+
+    {#if d}
+      <section class="block">
+        <h4>{$t('resources_filesystems')}</h4>
+        {#each d.filesystems.mounts as fs (fs.device + fs.mountpoint)}
+          <div class="fs">
+            <div class="fsline">
+              <span class="mono">{fs.mountpoint}</span>
+              <span class="sub">{fs.device} · {fs.fstype}</span>
+              <span class="sub right">
+                {renderSize(fs.used_bytes)} / {renderSize(fs.size_bytes)}
+                ({renderPercent(fs.used_percent)})
+              </span>
+            </div>
+            <div class="bar">
+              <span
+                class="fill"
+                class:warn={fs.used_percent >= 90}
+                style:width={`${Math.min(100, fs.used_percent)}%`}
+              ></span>
+            </div>
+            {#if fs.local_path !== fs.mountpoint}
+              <span class="sub">{$t('resources_measured_at', { path: fs.local_path })}</span>
+            {/if}
+          </div>
+        {:else}
+          <p class="hint">{$t('resources_none')}</p>
+        {/each}
+        {#if d.filesystems.unmeasured > 0}
+          <p class="hint">
+            {$t('resources_unmeasured', { count: String(d.filesystems.unmeasured) })}
+          </p>
+        {/if}
+      </section>
+    {/if}
+
+    <section class="block">
+      <h4>{$t('resources_disk_bench')}</h4>
+      <p class="hint">{$t('resources_disk_bench_hint')}</p>
+      <div class="run">
+        <button class="btn" disabled={bench?.disk.status === 'running'} onclick={runDisk}>
+          {bench?.disk.status === 'running' ? $t('resources_running') : $t('resources_disk_bench_run')}
+        </button>
+        {#if bench?.disk.result}
+          {@const r = bench.disk.result}
+          <div class="result">
+            <span>{$t('resources_read')} {renderThroughput(r.read_bps)}</span>
+            <span>{$t('resources_write')} {renderThroughput(r.write_bps)}</span>
+            <span class="sub">
+              {renderSize(r.size_bytes)}
+              {#if !r.direct}· {$t('resources_bench_cached')}{/if}
+            </span>
+          </div>
+        {/if}
+      </div>
+      {#if bench?.disk.error}
+        <p class="error">{bench.disk.error}</p>
+      {/if}
+    </section>
   {:else if !d}
     <p class="hint pad">{$t('loading')}</p>
   {:else if tab === 'cpu'}
@@ -442,111 +660,6 @@
         <p class="error">{bench.network.error}</p>
       {/if}
     </section>
-  {:else if tab === 'disk'}
-    {#if recorded}
-      <div class="cards">
-        <div class="card">
-          <span class="k">{$t('resources_read')}</span>
-          <span class="v">{renderThroughput(hist?.spans.at(-1)?.disk_read)}</span>
-          <span class="sub">{$t('resources_all_devices')}</span>
-          <Sparkline points={recordedRate((s) => s.disk_read)} {gapMs} label="read" />
-        </div>
-        <div class="card">
-          <span class="k">{$t('resources_write')}</span>
-          <span class="v">{renderThroughput(hist?.spans.at(-1)?.disk_write)}</span>
-          <span class="sub">{$t('resources_all_devices')}</span>
-          <Sparkline
-            points={recordedRate((s) => s.disk_write)}
-            {gapMs}
-            color="var(--green)"
-            label="write"
-          />
-        </div>
-      </div>
-      <p class="hint pad">{$t('resources_summed_note')}</p>
-    {:else}
-      {#each d.disks as x (x.device)}
-        <section class="block">
-          <h4>{x.device}</h4>
-          <div class="cards">
-            <div class="card">
-              <span class="k">{$t('resources_read')}</span>
-              <span class="v">{renderThroughput(x.read_bps)}</span>
-              <span class="sub">{$t('resources_total')} {renderSize(x.read_bytes)}</span>
-              <Sparkline points={liveDisk(x.device, 0)} {gapMs} label="read" />
-            </div>
-            <div class="card">
-              <span class="k">{$t('resources_write')}</span>
-              <span class="v">{renderThroughput(x.write_bps)}</span>
-              <span class="sub">{$t('resources_total')} {renderSize(x.write_bytes)}</span>
-              <Sparkline
-                points={liveDisk(x.device, 1)}
-                {gapMs}
-                color="var(--green)"
-                label="write"
-              />
-            </div>
-          </div>
-        </section>
-      {/each}
-    {/if}
-
-    <section class="block">
-      <h4>{$t('resources_filesystems')}</h4>
-      {#each d.filesystems.mounts as fs (fs.device + fs.mountpoint)}
-        <div class="fs">
-          <div class="fsline">
-            <span class="mono">{fs.mountpoint}</span>
-            <span class="sub">{fs.device} · {fs.fstype}</span>
-            <span class="sub right">
-              {renderSize(fs.used_bytes)} / {renderSize(fs.size_bytes)}
-              ({renderPercent(fs.used_percent)})
-            </span>
-          </div>
-          <div class="bar">
-            <span
-              class="fill"
-              class:warn={fs.used_percent >= 90}
-              style:width={`${Math.min(100, fs.used_percent)}%`}
-            ></span>
-          </div>
-          {#if fs.local_path !== fs.mountpoint}
-            <span class="sub">{$t('resources_measured_at', { path: fs.local_path })}</span>
-          {/if}
-        </div>
-      {:else}
-        <p class="hint">{$t('resources_none')}</p>
-      {/each}
-      {#if d.filesystems.unmeasured > 0}
-        <p class="hint">
-          {$t('resources_unmeasured', { count: String(d.filesystems.unmeasured) })}
-        </p>
-      {/if}
-    </section>
-
-    <section class="block">
-      <h4>{$t('resources_disk_bench')}</h4>
-      <p class="hint">{$t('resources_disk_bench_hint')}</p>
-      <div class="run">
-        <button class="btn" disabled={bench?.disk.status === 'running'} onclick={runDisk}>
-          {bench?.disk.status === 'running' ? $t('resources_running') : $t('resources_disk_bench_run')}
-        </button>
-        {#if bench?.disk.result}
-          {@const r = bench.disk.result}
-          <div class="result">
-            <span>{$t('resources_read')} {renderThroughput(r.read_bps)}</span>
-            <span>{$t('resources_write')} {renderThroughput(r.write_bps)}</span>
-            <span class="sub">
-              {renderSize(r.size_bytes)}
-              {#if !r.direct}· {$t('resources_bench_cached')}{/if}
-            </span>
-          </div>
-        {/if}
-      </div>
-      {#if bench?.disk.error}
-        <p class="error">{bench.disk.error}</p>
-      {/if}
-    </section>
   {:else}
     <div class="cards">
       <div class="card">
@@ -561,8 +674,18 @@
       </div>
     </div>
     <section class="block">
-      <AppUsageRows />
-      <p class="hint">{$t('monitor_hint')}</p>
+      <AppUsageRows series={appSeries} gapMs={appGapMs} disk={appDisk} />
+      <p class="hint">
+        {$t('monitor_hint')}
+        {#if appRec && !appRecording}
+          {range === 'live' ? $t('resources_apps_graph_live') : $t('resources_apps_graph_none')}
+        {/if}
+        {#if appDisk}
+          {appDiskAt
+            ? $t('resources_apps_disk_hint', { when: appDiskAt })
+            : $t('resources_apps_disk_never')}
+        {/if}
+      </p>
     </section>
     <section class="block">
       <UntrackedContainers />

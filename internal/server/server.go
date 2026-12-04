@@ -597,6 +597,8 @@ func New(cfg config.Config, uiFS fs.FS) http.Handler {
 		r.Post("/system/cleanup", s.handleRunCleanup)
 		r.Post("/system/cleanup/orphans", s.handleRemoveOrphans)
 		r.Get("/system/containers/untracked", s.handleUntrackedContainers)
+		r.Post("/system/containers/untracked/{id}/{action}", s.handleUntrackedAction)
+		r.Get("/system/apphistory", s.handleAppsHistory)
 		r.Get("/apps", s.handleListApps)
 		r.Get("/apps/{id}/config", s.handleGetConfig)
 		r.Put("/apps/{id}/config", s.handlePutConfig)

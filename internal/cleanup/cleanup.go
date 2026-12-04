@@ -12,9 +12,18 @@
 // So the plan splits in two, by how sure it can be:
 //
 //   - The routine clean, one button, no choices: images nothing uses and no
-//     installed app names, the build cache, and networks left behind by compose
-//     projects that no container is attached to. None of that is anyone's state.
-//     It never removes a container and never touches a volume.
+//     installed app names, the build cache, networks left behind by compose
+//     projects that no container is attached to, and volumes no container mounts.
+//     It never removes a container.
+//
+//     Volumes are safe to take because of how apps keep their data: a store app
+//     bind-mounts a folder under AppData, so a Docker volume is never where an
+//     app's data lives. What does end up in one is an image's VOLUME declaration
+//     the compose did not bind (an anonymous volume, left behind by every
+//     recreate) or a named volume of an app since removed. A volume a stopped
+//     container still mounts is in use, so a switched-off app keeps its volumes;
+//     and a volume labelled with an installed app's compose project is kept even
+//     with no container, for the same reason an image an app names is.
 //
 //   - Orphans, listed for the operator to tick: containers of a compose project
 //     whose folder is gone (an uninstall that failed half-way, a stack deleted by
@@ -52,6 +61,15 @@ type Input struct {
 	Images     []dockerx.ImageInfo
 	Containers []dockerx.ContainerInfo
 	Networks   []dockerx.NetworkInfo
+	Volumes    []dockerx.VolumeInfo
+
+	// VolumeSizes is each volume's size from Docker's accounting, when it has
+	// been measured. Only the figures shown depend on it.
+	VolumeSizes map[string]int64
+
+	// AppProjects are the compose projects of every installed app. A volume
+	// labelled with one is kept even when no container mounts it.
+	AppProjects map[string]bool
 
 	// Referenced is every image reference an installed app's compose names, with
 	// ${VAR} already resolved where the app's .env could resolve it. An image named
@@ -95,6 +113,14 @@ type Network struct {
 	Name string `json:"name"`
 }
 
+// Volume is a volume the routine clean removes.
+type Volume struct {
+	Name    string `json:"name"`
+	Project string `json:"project,omitempty"`
+	// Bytes is Docker's last measurement of it, 0 when not measured yet.
+	Bytes int64 `json:"bytes"`
+}
+
 // OrphanContainer is one container of an orphan.
 type OrphanContainer struct {
 	ID      string `json:"id"`
@@ -119,12 +145,17 @@ type Orphan struct {
 
 // Plan is what the Storage tab shows before anything is removed.
 type Plan struct {
-	Images      []Image   `json:"images"`
-	ImagesBytes int64     `json:"images_bytes"`
-	Networks    []Network `json:"networks"`
-	Orphans     []Orphan  `json:"orphans"`
+	Images       []Image   `json:"images"`
+	ImagesBytes  int64     `json:"images_bytes"`
+	Networks     []Network `json:"networks"`
+	Volumes      []Volume  `json:"volumes"`
+	VolumesBytes int64     `json:"volumes_bytes"`
+	Orphans      []Orphan  `json:"orphans"`
 	// ImagesKept counts images the clean leaves because something uses or names them.
 	ImagesKept int `json:"images_kept"`
+	// VolumesKept counts volumes the clean leaves because a container mounts them
+	// or an installed app's project owns them.
+	VolumesKept int `json:"volumes_kept"`
 }
 
 // builtinNetworks are the daemon's own; it refuses to remove them anyway.
@@ -132,7 +163,7 @@ var builtinNetworks = map[string]bool{"bridge": true, "host": true, "none": true
 
 // Build computes the plan for one snapshot.
 func Build(in Input) Plan {
-	p := Plan{Images: []Image{}, Networks: []Network{}, Orphans: []Orphan{}}
+	p := Plan{Images: []Image{}, Networks: []Network{}, Volumes: []Volume{}, Orphans: []Orphan{}}
 
 	// ── images ────────────────────────────────────────────────────────────────
 	used := map[string]bool{}
@@ -186,6 +217,38 @@ func Build(in Input) Plan {
 		p.Networks = append(p.Networks, Network{ID: n.ID, Name: n.Name})
 	}
 	sort.Slice(p.Networks, func(i, j int) bool { return p.Networks[i].Name < p.Networks[j].Name })
+
+	// ── volumes ───────────────────────────────────────────────────────────────
+	//
+	// `docker volume prune --all`, less what an installed app owns. "Mounted"
+	// counts stopped containers, as Docker's own prune does.
+	mounted := map[string]bool{}
+	for _, c := range in.Containers {
+		for _, v := range c.Volumes {
+			mounted[v] = true
+		}
+	}
+	for _, v := range in.Volumes {
+		project := v.Labels["com.docker.compose.project"]
+		if mounted[v.Name] || (project != "" && (in.AppProjects[project] || in.KeepProjects[project])) {
+			p.VolumesKept++
+			continue
+		}
+		if v.Driver != "" && v.Driver != "local" {
+			// A plugin volume may be remote storage someone else also uses.
+			p.VolumesKept++
+			continue
+		}
+		b := in.VolumeSizes[v.Name]
+		p.Volumes = append(p.Volumes, Volume{Name: v.Name, Project: project, Bytes: b})
+		p.VolumesBytes += b
+	}
+	sort.Slice(p.Volumes, func(i, j int) bool {
+		if p.Volumes[i].Bytes != p.Volumes[j].Bytes {
+			return p.Volumes[i].Bytes > p.Volumes[j].Bytes
+		}
+		return p.Volumes[i].Name < p.Volumes[j].Name
+	})
 
 	// ── orphans ───────────────────────────────────────────────────────────────
 	selfProjects := map[string]bool{}

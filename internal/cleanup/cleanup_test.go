@@ -138,3 +138,35 @@ func TestExpandRef(t *testing.T) {
 		}
 	}
 }
+
+// Volumes: everything no container mounts goes, except what an installed app's
+// project owns and what lives on a plugin driver.
+func TestVolumesUnmountedAreCleaned(t *testing.T) {
+	p := Build(Input{
+		Containers: []dockerx.ContainerInfo{
+			{ID: "c1", State: "exited", Project: "web", Volumes: []string{"web_db"}},
+		},
+		Volumes: []dockerx.VolumeInfo{
+			{Name: "web_db", Labels: map[string]string{"com.docker.compose.project": "web"}},
+			{Name: "3f9a0c", Driver: "local"},
+			{Name: "gone_cache", Labels: map[string]string{"com.docker.compose.project": "gone"}},
+			{Name: "app_data", Labels: map[string]string{"com.docker.compose.project": "app"}},
+			{Name: "nfs_share", Driver: "netshare"},
+		},
+		VolumeSizes: map[string]int64{"3f9a0c": 10, "gone_cache": 30},
+		AppProjects: map[string]bool{"app": true},
+	})
+	got := map[string]bool{}
+	for _, v := range p.Volumes {
+		got[v.Name] = true
+	}
+	if !got["3f9a0c"] || !got["gone_cache"] || len(got) != 2 {
+		t.Fatalf("want the anonymous and the removed app's volume, got %v", got)
+	}
+	if p.Volumes[0].Name != "gone_cache" {
+		t.Fatalf("largest first, got %+v", p.Volumes)
+	}
+	if p.VolumesBytes != 40 || p.VolumesKept != 3 {
+		t.Fatalf("bytes=%d kept=%d, want 40 and 3", p.VolumesBytes, p.VolumesKept)
+	}
+}
