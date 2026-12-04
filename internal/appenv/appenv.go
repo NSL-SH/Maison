@@ -106,14 +106,25 @@ func WriteRaw(cfg config.Config, raw []byte) error {
 //
 // A missing or unreadable file yields no variables rather than an error: apps then
 // get only what Maison computes for them, which is a working local install.
+//
+// The owner's own variables (.env.app.user, see owner.go) are merged in under the
+// deployment's: a key .env.app states at all, even blank, is the deployment's, and
+// the owner's value for it is not forwarded.
 func Load(cfg config.Config) map[string]string {
 	raw, err := os.ReadFile(Path(cfg))
-	if err != nil {
+	if err != nil && len(LoadOwner(cfg)) == 0 {
 		return nil
 	}
 	out := map[string]string{}
+	box := map[string]bool{}
 	for _, v := range envinject.ParseEnvFile(raw) {
+		box[v.Key] = true
 		if v.Value != "" {
+			out[v.Key] = v.Value
+		}
+	}
+	for _, v := range LoadOwner(cfg) {
+		if !box[v.Key] && v.Value != "" {
 			out[v.Key] = v.Value
 		}
 	}
@@ -165,6 +176,13 @@ func Sync(cfg config.Config, appID, appDir string) error {
 			}
 		}
 		vars[k] = v
+	}
+	// A variable the owner took off their list comes out of the app too, when the
+	// app still holds a value Maison forwarded (see droppedOwnerKeys).
+	if drop := droppedOwnerKeys(cfg, have, vars); len(drop) > 0 {
+		if err := envinject.RemoveVars(envPath, drop...); err != nil {
+			return err
+		}
 	}
 	return envinject.EnsureVars(envPath, vars)
 }
@@ -304,11 +322,15 @@ func KeySources(cfg config.Config) map[string]string {
 	for k := range envinject.BaseVars(cfg, "") {
 		out[k] = SourceMaison
 	}
+	box := BoxKeys(cfg)
 	for k := range Load(cfg) {
-		if seedOnce[k] {
+		switch {
+		case seedOnce[k]:
 			out[k] = SourceSeeded
-		} else {
+		case box[k]:
 			out[k] = SourceDeployment
+		default:
+			out[k] = SourceOwner
 		}
 	}
 	return out

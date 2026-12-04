@@ -164,31 +164,51 @@ export const saveRouting = (s: RoutingSetting | null) => api.put<RoutingView>('/
 export const wallpaper = derived(settings, ($s) => $s.wallpaper)
 
 /**
- * The deployment's .env.app — the variables Maison forwards into every app.
- *
- * It travels as text, not as a key/value list: the file's comments are its
- * documentation and its empty values are meaningful ("the deployment does not have
- * this"), so a round-trip through a map would destroy most of it. `ignored` names
- * the keys the text sets that Maison computes per app anyway and will overwrite.
+ * Settings › App environment: what every app receives (internal/server/settings.go
+ * appEnvView). `box` is the deployment's .env.app, `owner` the owner's own list
+ * (.env.app.user), `derived` what Maison sets per app. Secret-looking values come
+ * back `masked` with no value; echoing an owner row back blank keeps it.
  */
-export interface AppEnvFile {
-  text: string
-  /** Where the file lives inside the server container — it follows STATE_DIR,
-   *  so the server reports it rather than the UI describing it. */
-  path?: string
-  ignored?: string[]
+export interface AppEnvRow {
+  key: string
+  value: string
+  masked?: boolean
+  /** An owner row the box's file has since started to set: the box's value wins. */
+  overridden?: boolean
 }
 
-export const loadAppEnv = () => api.get<AppEnvFile>('/api/settings/appenv')
+export interface AppEnvView {
+  /** The deployment rewrites .env.app itself: shown read-only, `text` not sent. */
+  managed: boolean
+  box: AppEnvRow[]
+  owner: AppEnvRow[]
+  derived: string[]
+  /** The effective APP_DOMAIN, empty when apps have no web address. */
+  domain: string
+  /** Where the files live inside the server container (they follow STATE_DIR). */
+  path: string
+  owner_path: string
+  /** .env.app verbatim, for the raw editor; only when not `managed`. */
+  text?: string
+  /** Keys `text` sets that Maison computes per app anyway. */
+  ignored: string[]
+}
+
+export const loadAppEnv = () => api.get<AppEnvView>('/api/settings/appenv')
 
 /**
- * Replace .env.app. Rejects (400) rather than saving text Maison would read back
- * differently — a line that isn't KEY=VALUE, a bad name, a duplicate key.
- *
- * Nothing restarts: unlike routing, which rewrites every app's override, these variables are
- * ensured into each app's own .env on its next start. The editor says so.
+ * Replace the owner's own variables. Rejects (400) a key the box or Maison sets, a
+ * shared password, a sign-on variable, a bad name, a duplicate or an empty value.
+ * Nothing restarts: each app gets the change on its next start.
  */
-export const saveAppEnv = (text: string) => api.put<AppEnvFile>('/api/settings/appenv', { text })
+export const saveOwnerEnv = (vars: { key: string; value: string }[]) =>
+  api.put<AppEnvView>('/api/settings/appenv/vars', { vars })
+
+/**
+ * Replace .env.app as text — only where the deployment does not rewrite it (409
+ * otherwise). Rejects (400) text Maison would read back differently.
+ */
+export const saveAppEnv = (text: string) => api.put<AppEnvView>('/api/settings/appenv', { text })
 
 // ── Single sign-on (Settings › SSO) ─────────────────────────────────────────────
 // The box's oidc setting, a live check of its identity provider, and every app that

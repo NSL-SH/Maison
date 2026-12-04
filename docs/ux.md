@@ -28,6 +28,11 @@ way so far, and the models to copy:
   server keeps its warning up front. The fold opens by itself only when the owner is
   the one who can set a server up.
 
+- Settings › App environment (`web/src/lib/components/settings/AppEnvSection.svelte`):
+  a status line (apps get the box's settings by themselves, at which domain), then
+  the one list the owner edits, their own variables. The box's variables, the ones
+  Maison sets per app and the raw file go in the fold.
+
 A page that is only settings still has a first layer: the effect of those settings,
 said in the owner's words and shown on their own things.
 

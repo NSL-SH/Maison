@@ -326,12 +326,14 @@
   const envSourceLabel: Record<EnvSource, string> = {
     maison: 'Set by ' + BRAND,
     deployment: 'From the box',
+    owner: 'Your variable',
     seeded: 'Set once',
     secret: 'Secret',
   }
   const envSourceTitle: Record<EnvSource, string> = {
     maison: `${BRAND} computes this one and writes it back on every start — edit it here and it reverts.`,
     deployment: `Forwarded from the box's .env.app and written back on every start — change it there, not here.`,
+    owner: `One of your own variables, from Settings › App environment, written back on every start — change it there, not here.`,
     seeded: `Written from the box's .env.app when the app was installed and never refreshed. The app has already used it (an admin password, a database password), so it is hidden and locked here — changing it would not change it inside the app.`,
     secret: `Generated for this app when it was installed and part of its data from then on — changing it here would break the app. Hidden and locked; change a login password from Security, if the app allows it.`,
   }

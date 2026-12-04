@@ -608,7 +608,7 @@ export function getEnv(id: string): Promise<EnvEntry[]> {
  *  app's to keep; `secret` is one of the app's own generated secrets, changed only
  *  through its credentials. Every sourced row is locked — the server keeps its
  *  value whatever a save sends. No source: the operator's own variable. */
-export type EnvSource = 'maison' | 'deployment' | 'seeded' | 'secret'
+export type EnvSource = 'maison' | 'deployment' | 'owner' | 'seeded' | 'secret'
 
 export interface EnvEntry extends EnvVar {
   source?: EnvSource

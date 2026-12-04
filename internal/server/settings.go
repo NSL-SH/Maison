@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/yundera/maison/internal/appenv"
-	"github.com/yundera/maison/internal/config"
 	"github.com/yundera/maison/internal/envinject"
 	"github.com/yundera/maison/internal/routes"
 	"github.com/yundera/maison/internal/routes/dialect"
@@ -227,49 +226,99 @@ func (s *Server) handleRoutes(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"renderer": s.cfg.Routing().Renderer, "apps": out})
 }
 
-// appEnvBody is the .env.app editor's payload.
-//
-// The file moves as text, not as a key/value list like an app's own .env
-// (handlePutEnv): .env.app's comments are its documentation, and its empty values
-// are meaningful, so a round-trip through a map would quietly destroy most of the
-// file. See internal/appenv.
-type appEnvBody struct {
-	Text string `json:"text"`
-	// Path is the file's location inside this container, for the editor to show.
-	// It is reported rather than described in the UI's translations because it
-	// follows STATE_DIR: a deployment that moves the state directory would
-	// otherwise be shown a path that does not exist.
-	Path string `json:"path"`
-	// Ignored are keys the text sets that Maison computes per app anyway
-	// (envinject.DerivedKeys) and will overwrite. Reported rather than rejected —
-	// the file is the deployment's, and a PCS may well list them for its own
-	// reasons; the editor just says they have no effect.
+// appEnvView is the App environment page's payload: the box's variables, the
+// owner's own, and what Maison sets per app. See internal/appenv and
+// docs/app-env.md.
+type appEnvView struct {
+	// Managed: the deployment rewrites .env.app (config.AppEnvManaged), so it is
+	// shown read-only and Text is not sent.
+	Managed bool `json:"managed"`
+	// Box is .env.app's variables in file order, an empty value included (the
+	// deployment stating it has none). Secret-looking values are not sent.
+	Box []appEnvRow `json:"box"`
+	// Owner is .env.app.user, the owner's own list. Secret-looking values are not
+	// sent; a save echoing one back blank keeps it (appenv.WriteOwner).
+	Owner []appEnvRow `json:"owner"`
+	// Derived are the keys Maison computes per app (envinject.DerivedKeys).
+	Derived []string `json:"derived"`
+	// Domain is the effective APP_DOMAIN, for the page's first line.
+	Domain string `json:"domain"`
+	// Path and OwnerPath are the two files inside this container. Reported rather
+	// than described in the UI, because they follow STATE_DIR.
+	Path      string `json:"path"`
+	OwnerPath string `json:"owner_path"`
+	// Text is .env.app verbatim, for the raw editor of a deployment that does not
+	// rewrite it. Empty when Managed.
+	Text string `json:"text,omitempty"`
+	// Ignored are keys Text sets that Maison computes per app anyway and will
+	// overwrite. Reported rather than rejected: the editor says they have no effect.
 	Ignored []string `json:"ignored"`
 }
 
-// newAppEnvBody pairs .env.app's text with its path and the derived keys it sets.
-func newAppEnvBody(cfg config.Config, raw []byte) appEnvBody {
-	derived := envinject.DerivedKeys()
-	var ignored []string
-	for _, v := range envinject.ParseEnvFile(raw) {
-		if slices.Contains(derived, v.Key) {
-			ignored = append(ignored, v.Key)
-		}
-	}
-	return appEnvBody{Text: string(raw), Path: appenv.Path(cfg), Ignored: ignored}
+type appEnvRow struct {
+	Key    string `json:"key"`
+	Value  string `json:"value"`
+	Masked bool   `json:"masked,omitempty"`
+	// Overridden: an owner row whose key .env.app has since started to state, so
+	// the box's value is the one forwarded.
+	Overridden bool `json:"overridden,omitempty"`
 }
 
-// handleGetAppEnv returns the deployment's .env.app as text.
-func (s *Server) handleGetAppEnv(w http.ResponseWriter, _ *http.Request) {
+func appEnvRowOf(v envinject.Var) appEnvRow {
+	if appenv.LooksSecret(v.Key) && v.Value != "" {
+		return appEnvRow{Key: v.Key, Masked: true}
+	}
+	return appEnvRow{Key: v.Key, Value: v.Value}
+}
+
+func (s *Server) appEnvView() (appEnvView, error) {
 	raw, err := appenv.ReadRaw(s.cfg)
+	if err != nil {
+		return appEnvView{}, err
+	}
+	derived := envinject.DerivedKeys()
+	v := appEnvView{
+		Managed:   s.cfg.AppEnvManaged,
+		Box:       []appEnvRow{},
+		Owner:     []appEnvRow{},
+		Derived:   derived,
+		Domain:    appenv.Load(s.cfg)["APP_DOMAIN"],
+		Path:      appenv.Path(s.cfg),
+		OwnerPath: appenv.OwnerPath(s.cfg),
+		Ignored:   []string{},
+	}
+	box := map[string]bool{}
+	for _, e := range envinject.ParseEnvFile(raw) {
+		box[e.Key] = true
+		v.Box = append(v.Box, appEnvRowOf(e))
+		if slices.Contains(derived, e.Key) {
+			v.Ignored = append(v.Ignored, e.Key)
+		}
+	}
+	for _, e := range appenv.LoadOwner(s.cfg) {
+		r := appEnvRowOf(e)
+		r.Overridden = box[e.Key]
+		v.Owner = append(v.Owner, r)
+	}
+	if !v.Managed {
+		v.Text = string(raw)
+	}
+	return v, nil
+}
+
+// handleGetAppEnv returns the App environment page's view.
+func (s *Server) handleGetAppEnv(w http.ResponseWriter, _ *http.Request) {
+	v, err := s.appEnvView()
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, newAppEnvBody(s.cfg, raw))
+	writeJSON(w, http.StatusOK, v)
 }
 
-// handlePutAppEnv replaces the deployment's .env.app.
+// handlePutAppEnv replaces the deployment's .env.app with the raw editor's text.
+// Refused on a box whose deployment rewrites the file (config.AppEnvManaged): the
+// edit would be undone by its next self-check.
 //
 // Nothing is restarted: unlike the domains list, which rewrites Caddy labels and so
 // has to recreate containers to mean anything, .env.app is read by appenv.Sync on
@@ -278,7 +327,13 @@ func (s *Server) handleGetAppEnv(w http.ResponseWriter, _ *http.Request) {
 // change lands on next start instead. Config.AppEnv reads the file live, so the
 // next `docker compose up` picks this up with no Maison restart.
 func (s *Server) handlePutAppEnv(w http.ResponseWriter, r *http.Request) {
-	var in appEnvBody
+	if s.cfg.AppEnvManaged {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "this box rewrites its app environment file itself; add your own variables instead"})
+		return
+	}
+	var in struct {
+		Text string `json:"text"`
+	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid body"})
 		return
@@ -288,5 +343,22 @@ func (s *Server) handlePutAppEnv(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, newAppEnvBody(s.cfg, []byte(in.Text)))
+	s.handleGetAppEnv(w, r)
+}
+
+// handlePutAppEnvVars replaces the owner's own variables (.env.app.user). Like
+// the raw editor, nothing restarts: each app gets the change on its next start.
+func (s *Server) handlePutAppEnvVars(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Vars []envinject.Var `json:"vars"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid body"})
+		return
+	}
+	if err := appenv.WriteOwner(s.cfg, in.Vars); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	s.handleGetAppEnv(w, r)
 }

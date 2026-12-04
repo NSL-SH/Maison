@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 
@@ -26,10 +25,10 @@ type EnvEntry struct {
 	Masked bool   `json:"masked,omitempty"`
 }
 
-// secretNameRe is the fallback for a key the app does not declare: a name that
-// reads like a credential is masked, but not locked — with nothing declared there
-// is no Security tab, and the editor is the only way the operator can change it.
-var secretNameRe = regexp.MustCompile(`(?i)(PASSWORD|PASSWD|PASSPHRASE|SECRET|TOKEN|APIKEY|API_KEY|_KEY$|HASH|SALT)`)
+// The fallback for a key the app does not declare (appenv.LooksSecret, shared with
+// the box-wide editor): a name that reads like a credential is masked, but not
+// locked — with nothing declared there is no Security tab, and the editor is the
+// only way the operator can change it. See envPolicyFor.
 
 // envPolicy is what the editor may show and change of one app's .env.
 type envPolicy struct {
@@ -40,7 +39,7 @@ type envPolicy struct {
 // locked reports whether a save keeps k's value on disk whatever it was sent.
 func (p envPolicy) locked(k string) bool {
 	switch p.sources[k] {
-	case appenv.SourceMaison, appenv.SourceDeployment, appenv.SourceSeeded, appenv.SourceSecret:
+	case appenv.SourceMaison, appenv.SourceDeployment, appenv.SourceOwner, appenv.SourceSeeded, appenv.SourceSecret:
 		return true
 	}
 	return false
@@ -98,7 +97,7 @@ func (r *Registry) envPolicyFor(id string, keys []string) envPolicy {
 		}
 	}
 	for _, k := range keys {
-		if secretNameRe.MatchString(k) {
+		if appenv.LooksSecret(k) {
 			p.masked[k] = true
 		}
 	}

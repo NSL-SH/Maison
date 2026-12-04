@@ -728,6 +728,7 @@ func New(cfg config.Config, uiFS fs.FS) http.Handler {
 		r.Get("/routes", s.handleRoutes)
 		r.Get("/settings/appenv", s.handleGetAppEnv)
 		r.Put("/settings/appenv", s.handlePutAppEnv)
+		r.Put("/settings/appenv/vars", s.handlePutAppEnvVars)
 	})
 
 	// The launch page (see launch.go) is served on the dashboard origin: a tile

@@ -10,7 +10,9 @@ it. Companions: [`app-env.md`](./app-env.md) (what apps receive), [`feedback.md`
   (`HTTP_ADDR`, `DATA_ROOT`, `DATA_HOST_PATH`, `STATE_DIR`, `PUID`/`PGID`, `TZ`,
   `HOST_PROC`, `ADMIN_SOCKET`, `IDENTITY_ASSERTION_SECRET`/`_AUDIENCE`, and
   `MAISON_AUTH` / `MAISON_PUBLIC_URL` / `MAISON_INTERNAL_URL` for
-  [Maison's own sign-in](#maisons-own-sign-in-maison_authbuiltin)).
+  [Maison's own sign-in](#maisons-own-sign-in-maison_authbuiltin), and
+  `MAISON_APPENV_MANAGED`, which says the deployment rewrites `.env.app` itself, see
+  [`app-env.md`](./app-env.md#editing-it-from-the-dashboard)).
 - **Every behavioural setting lives in `settings.json`**, and has exactly one home:
   never one value in the environment and another in the file.
 - **Some settings can be managed by the deployment.** A managed setting is read-only in
@@ -27,6 +29,8 @@ it. Companions: [`app-env.md`](./app-env.md) (what apps receive), [`feedback.md`
 | `settings.json` | 0600 | Maison only — the dashboard, or the deployment through the admin socket |
 | `secrets.env` | 0600 | Maison only — same two paths |
 | `.env.app` | 0600 | the deployment ([`app-env.md`](./app-env.md)) |
+| `.env.app.user` | 0600 | Maison only: the owner's own variables, from Settings › App environment ([`app-env.md`](./app-env.md#editing-it-from-the-dashboard)) |
+| `app-env-forwarded.json` | 0600 | Maison only: every value it forwarded from `.env.app.user`, so a removed variable can be taken back out of the apps |
 | `idp/state.json`, `idp/sessions.json`, `idp/signing.key` | 0600 | Maison only, with `MAISON_AUTH=builtin` ([below](#maisons-own-sign-in-maison_authbuiltin)) |
 
 The Maison-owned files are written atomically (temp file + rename).

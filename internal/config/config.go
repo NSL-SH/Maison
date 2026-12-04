@@ -145,6 +145,13 @@ type Config struct {
 	// does not exist. See internal/server/osstatus.go and docs/config.md.
 	OSStatusFile string
 
+	// AppEnvManaged is MAISON_APPENV_MANAGED: the deployment rewrites .env.app
+	// itself (the mesh template's self-check does, every night), so an edit made
+	// in the dashboard would be lost. The settings page then shows the file
+	// read-only and keeps the owner's own variables in .env.app.user, which the
+	// deployment never touches. See internal/appenv and docs/app-env.md.
+	AppEnvManaged bool
+
 	// Auth is MAISON_AUTH: "builtin" turns on Maison's own sign-in and OpenID
 	// Connect provider (internal/idp) for a standalone box, which then needs no gate
 	// and no identity provider of its own. Empty keeps the behaviour above (the gate's
@@ -233,6 +240,8 @@ func FromEnv() Config {
 		AssertionAudience: envOr("IDENTITY_ASSERTION_AUDIENCE", brand.Slug),
 
 		OSStatusFile: strings.TrimSpace(os.Getenv("OS_STATUS_FILE")),
+
+		AppEnvManaged: truthy(os.Getenv("MAISON_APPENV_MANAGED")),
 
 		Auth:        strings.ToLower(strings.TrimSpace(os.Getenv("MAISON_AUTH"))),
 		PublicURL:   strings.TrimSpace(os.Getenv("MAISON_PUBLIC_URL")),
@@ -474,6 +483,15 @@ const DefaultAdminSocket = "/run/maison/admin.sock"
 
 // AdminSocketPath is the admin socket's path, for the server and the CLI alike.
 func AdminSocketPath() string { return envOr("ADMIN_SOCKET", DefaultAdminSocket) }
+
+// truthy reads a boolean environment variable: 1, true, yes or on, any case.
+func truthy(s string) bool {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
+}
 
 func envOr(key, def string) string {
 	if v := os.Getenv(key); v != "" {

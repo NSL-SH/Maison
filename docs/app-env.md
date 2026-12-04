@@ -134,37 +134,67 @@ without the dashboard in the loop.
 
 ## Adding a variable
 
-Add a line to `.env.app`. That is the whole procedure — no rebuild, no code change.
-It reaches every app on its next start.
+On a deployment that owns `.env.app` by hand, add a line to it. That is the whole
+procedure: no rebuild, no code change. It reaches every app on its next start.
+
+On a box whose deployment rewrites `.env.app` (a box running the mesh template, whose
+self-check regenerates it every night), a line added there is gone the next morning.
+The owner adds their variables on the dashboard instead, into `.env.app.user`, below.
 
 ## Editing it from the dashboard
 
-**Settings › App environment** edits this file, for a deployment where opening a shell
-is not the natural move. It is the file itself in a text box, not a form: the comments
-are the documentation, there is no fixed schema — a deployment adds its own keys — and
-an empty value means something a form field cannot express.
+**Settings › App environment** is built like every owner-first page
+([`ux.md`](./ux.md)): what the owner looks for first, how it works in a fold.
 
-Three things the page is careful about, all of them consequences of the above:
+- **First layer.** A status line saying apps get the box's settings by themselves (the
+  domain they open under, and how many variables of the owner's own they also get),
+  then **Your variables**: a list of name and value rows the owner can add to, change
+  and remove. Those live in `.env.app.user`, in Maison's state directory beside
+  `.env.app`. Only Maison writes that file; the deployment never touches it.
+- **Advanced.** The box's variables from `.env.app`, read-only; the ones Maison sets
+  per app (`AppID`, `PUID`, `PGID`, `TZ`, `DATA_ROOT`, `DATA_HOST_PATH`); the two
+  files' paths; and, only where the deployment does not rewrite `.env.app`, the file
+  itself in a text box, as before.
 
-- **It says the file has another owner.** On a PCS the orchestrator wrote it and may
-  write it again, over your edit. Maison cannot prevent that and does not pretend to.
-- **It saves nothing it cannot read back.** A line that is not `KEY=VALUE`, a name that
-  is not a shell identifier, a duplicated key — all rejected, with the line number, and
-  the file on disk is left untouched. The parser is deliberately forgiving (it skips a
-  line it cannot read); a save is not, because a typo that silently does nothing would
-  surface days later as an app that will not start.
-- **It restarts nothing.** The variables land in each app's `.env` on that app's next
-  start, per the section above. Unlike the routing setting — which rewrites every
-  app's override and so *must* recreate containers to mean anything — there is nothing
-  here that recreating every container on the box would buy.
+**Which box rewrites the file.** `MAISON_APPENV_MANAGED=1` in Maison's environment says
+the deployment owns `.env.app` (the mesh template sets it). The page then shows the
+file read-only, does not send its text, and `PUT /api/settings/appenv` answers 409.
+Unset, the text box stays, for a plain install where the operator owns the file.
 
-A key Maison computes per app (`AppID`, `PUID`, `PGID`, `TZ`, `DATA_ROOT`,
-`DATA_HOST_PATH`) is reported as having no effect rather than rejected: the file is the
-deployment's, and it is free to say what it likes.
+**The two files never set the same key.** `.env.app.user` refuses:
 
-Note the file holds `APP_DEFAULT_PASSWORD` and `DefaultPassword` in plain text, so the
-page shows credentials. The file is owner-only on disk (see [Who can read it](#who-can-read-it));
-the page is behind whatever guards Maison itself — on a PCS, the AppShield gate.
+- a key `.env.app` states, even blank (the box's);
+- a key Maison computes per app (it would be overwritten anyway);
+- `APP_DEFAULT_PASSWORD` and `DefaultPassword` (the shared password apps no longer get);
+- any `OIDC_*` (single sign-on writes those per app).
+
+The form says so beside the row before the save; the server refuses it on the save
+too (`appenv.CheckOwnerKey`). If the box later starts stating a key the owner already
+had, the box's value is forwarded, and the row stays on the page marked as overridden.
+`appenv.Load` merges the two files that way, and `KeySources` reports the owner's
+keys as `owner`, locked in each app's Env tab like the box's.
+
+**Removing a variable removes it from the apps.** `Sync` never deletes a key from an
+app's `.env` on its own, so Maison records every value it ever forwarded from
+`.env.app.user` (`app-env-forwarded.json`, owner-only, the last 20 per key). On an
+app's next start, a variable no longer forwarded is taken out of its `.env` when the
+app still holds one of those values. A value someone typed into the app's own `.env`
+is different, so it stays.
+
+**Secrets stay on the server.** A value whose name reads like a credential
+(`PASSWORD`, `SECRET`, `TOKEN`, `_KEY`, …, `appenv.LooksSecret`) is not sent to
+the page, in either list. An owner row of that kind comes back blank, and a save with
+it still blank keeps the value on disk.
+
+**Nothing restarts.** The variables land in each app's `.env` on that app's next
+start, per the section above. Unlike the routing setting, which rewrites every app's
+override and so must recreate containers to mean anything, there is nothing here that
+recreating every container on the box would buy.
+
+The raw editor, where it is offered, saves nothing it cannot read back: a line that is
+not `KEY=VALUE`, a name that is not a shell identifier, a duplicated key are rejected
+with the line number, and the file on disk is left untouched. A key Maison computes
+per app is reported as having no effect rather than rejected.
 
 An app's own `.env` (its settings window, Config › Env) is stricter. There the
 password is the one the app was **installed with**, not a value you might still edit, so
