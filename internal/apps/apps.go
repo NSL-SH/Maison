@@ -951,7 +951,7 @@ func (r *Registry) Republish(ctx context.Context) {
 // Stop brings a project down. An app that declares itself not stoppable is
 // refused: stopping the dashboard — or the gateway in front of it — takes the UI
 // down with the request that asked for it, and nothing is left to start it again.
-// Restart stays available, since the stack comes back on its own.
+// Restart is refused with it (see Restart).
 func (r *Registry) Stop(ctx context.Context, id string) error {
 	if !r.Stoppable(id) {
 		return ErrNotStoppable
@@ -964,27 +964,20 @@ func (r *Registry) Stop(ctx context.Context, id string) error {
 // Restart is Stop then Start, as Maison does them: the start runs the whole up
 // sequence (stackup.Up for a managed app), so whatever changed since the app last
 // started reaches it — the variables of .env.app and the owner's own list, its
-// routes, its folders and steps. A `docker restart` would bounce the containers on
-// the environment they were created with, and an owner who restarts an app to
-// apply a change would see nothing happen.
+// routes, its folders and steps.
 //
-// The one exception is an app that declares itself not stoppable (Maison's own
-// stack, the gate in front of it): it cannot be stopped from here, since nothing
-// would be left to start it again, so it is bounced in place with `docker restart`.
+// It is refused wherever Stop is (ErrNotStoppable): an app that cannot be stopped
+// cannot be restarted either. One rule, no in-place bounce.
 //
-// An app whose restore was cut short is refused before the stop, not after it:
-// EnsureStarted would refuse to bring it back, and the restart would have stopped
-// an app the owner only meant to bounce.
+// An app whose restore was cut short is refused before the stop: EnsureStarted
+// would refuse to bring it back, and the restart would leave it down.
 func (r *Registry) Restart(ctx context.Context, id string) error {
-	r.enter(id)
-	defer r.leave(id)
-	if !r.Stoppable(id) {
-		return r.dx.RestartProject(ctx, id)
-	}
 	if r.RestoreInterrupted(id) {
 		return fmt.Errorf("%s was not restarted: an interrupted restore left its data incomplete", id)
 	}
-	if err := r.dx.StopProject(ctx, id); err != nil {
+	r.enter(id)
+	defer r.leave(id)
+	if err := r.Stop(ctx, id); err != nil {
 		return err
 	}
 	return r.EnsureStarted(ctx, id)

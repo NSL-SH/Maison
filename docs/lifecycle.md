@@ -145,7 +145,8 @@ dismissed.
 | **Restart** | **Stop, then Start**: the start runs `stackup.Up`, the whole up sequence. | Stop, then `docker start`. |
 
 An app that declares `lifecycle.stoppable: false` is refused **Stop** (`403`; the menu
-withholds it) — see [`x-compose-app.md`](./x-compose-app.md#lifecycle-what-the-operator-may-do-to-the-app). Start and Restart stay available.
+withholds it) — see [`x-compose-app.md`](./x-compose-app.md#lifecycle-what-the-operator-may-do-to-the-app), and so is
+**Restart**, which is a stop. Start stays available.
 
 A restart is a stop and a start from Maison's point of view, never a container-level
 bounce. Whatever changed since the app last started reaches it: the variables of
@@ -154,14 +155,8 @@ folders and steps. An owner who restarts an app to apply a change sees it applie
 `docker restart` would bring the containers back on the environment they were created
 with, and the restart would look like it did nothing.
 
-Two exceptions:
-
-- **An app that is not stoppable** (Maison's own stack, the gate in front of it) is
-  bounced in place with `docker restart`. It cannot be stopped from here, since
-  nothing would be left to start it again.
-- **An app whose restore was cut short** is refused before the stop. Start would
-  refuse to bring it back (see [Restore](./backup.md)), so stopping it first would
-  leave down an app the owner only meant to bounce.
+An app whose restore was cut short is refused before the stop: Start would refuse to
+bring it back (see [Restore](./backup.md)), so the restart would leave it down.
 
 While any of these run the tile is **busy**: greyed with a `…` overlay and no burger
 menu (see `app-model.md`).

@@ -1128,11 +1128,11 @@ dashboard, the gateway in front of it, the login broker. They say so themselves:
 
 | Operation | `stoppable: false` | `uninstallable: false` | `updatable: false` |
 |---|---|---|---|
-| **Stop** | Refused. The menu entry is withheld and the API answers `403`. Stopping the dashboard from its own tile takes the UI down with the click that asked for it, and leaves nothing running to bring it back. | — | — |
+| **Stop**, **Restart** | Refused: a restart is a stop then a start. The menu entries are withheld and the API answers `403`. Stopping the dashboard from its own tile takes the UI down with the click that asked for it, and leaves nothing running to bring it back. | — | — |
 | **Update** | The app is **not stopped** first, is left out of **Update all**, and is updated only when named on its own (see [`lifecycle.md`](./lifecycle.md#update-all)). | — | **Outside the update system.** No row on Settings → Updates (not even under *Not linked to a store*), no Update tab, never queued by a run; checking, applying and setting the update source answer `403`. |
 | **Uninstall** | — | Refused, the same way. | — |
 | **Cleanup** | — | Its containers are never counted as orphans. | — |
-| **Restart / Start** | **Allowed** — the stack comes back on its own, so it is how a wedged app is recovered without an SSH session. | Allowed. | Allowed. |
+| **Start** | Allowed. | Allowed. | Allowed. |
 
 The three are independent: an app may be safe to stop but not to remove, or the
 reverse.

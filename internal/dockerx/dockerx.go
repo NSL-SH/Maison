@@ -285,20 +285,6 @@ func (c *Client) StopProject(ctx context.Context, project string) error {
 	return nil
 }
 
-// RestartProject restarts every container in a project.
-func (c *Client) RestartProject(ctx context.Context, project string) error {
-	ids, err := c.projectContainerIDs(ctx, project)
-	if err != nil {
-		return err
-	}
-	for _, id := range ids {
-		if err := c.cli.ContainerRestart(ctx, id, container.StopOptions{}); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // HasImage reports whether ref is present in the local image store, so a
 // `compose up` would start from it without touching a registry.
 func (c *Client) HasImage(ctx context.Context, ref string) (bool, error) {
