@@ -475,6 +475,7 @@ precedence if anything here disagrees with them.
 | [`incidents.md`](./docs/incidents.md) | Incident register and notifications. |
 | [`resources.md`](./docs/resources.md) | The Resources page, its history file, the `HOST_PROC` mount, benchmarks. |
 | [`feedback.md`](./docs/feedback.md) | *Send feedback* and the sink contract. |
+| [`ux.md`](./docs/ux.md) | How a page is laid out: what the owner who isn't technical needs first, then the technical details one click away. Read it before building or reworking a page. |
 | [`FEATURE-COMPARISON.md`](./docs/FEATURE-COMPARISON.md) | Row-by-row scope compared with CasaOS. |
 | [`dev/README.md`](./dev/README.md) | The local stack with Caddy and SSO. |
 
