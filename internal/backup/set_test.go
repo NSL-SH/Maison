@@ -542,3 +542,106 @@ func writerID(s *Set) string {
 	}
 	return w[0].ID()
 }
+
+// Deleting everything an uninstalled app left in one engine takes every one of its
+// backups there — and nothing from the other engine, which may be the only copy left.
+func TestDeleteAllOfClearsOneAppInOneEngine(t *testing.T) {
+	local := backuptest.NewLocalLike(apps.EngineLocal)
+	remote := backuptest.NewRemote("kopia")
+	local.Seed("jellyfin", older)
+	local.Seed("jellyfin", newer)
+	local.Seed("nextcloud", older)
+	remote.Seed("jellyfin", newer)
+
+	s := New(local, remote)
+	res, err := s.DeleteAllOf(context.Background(), apps.EngineLocal, "jellyfin", t.TempDir())
+	if err != nil {
+		t.Fatalf("DeleteAllOf: %v", err)
+	}
+	if res.Deleted != 2 || res.Failed != 0 {
+		t.Errorf("result = %+v; want 2 deleted, none failed", res)
+	}
+	if got := s.ListIn(context.Background(), apps.EngineLocal, "jellyfin"); len(got) != 0 {
+		t.Errorf("local still holds %v", names(got))
+	}
+	if got := s.ListIn(context.Background(), apps.EngineLocal, "nextcloud"); len(got) != 1 {
+		t.Errorf("another app's backup was touched: %v", names(got))
+	}
+	if got := s.ListIn(context.Background(), "kopia", "jellyfin"); len(got) != 1 {
+		t.Errorf("the offsite copy was touched: %v", names(got))
+	}
+}
+
+// An installed app is refused: its backups include the one taken before its last
+// update, and those go one row at a time.
+func TestDeleteAllOfRefusesAnInstalledApp(t *testing.T) {
+	local := backuptest.NewLocalLike(apps.EngineLocal)
+	local.Seed("jellyfin", older)
+	appsDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(appsDir, "jellyfin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s := New(local)
+	if _, err := s.DeleteAllOf(context.Background(), apps.EngineLocal, "jellyfin", appsDir); !errors.Is(err, ErrInstalled) {
+		t.Fatalf("err = %v; want ErrInstalled", err)
+	}
+	if _, err := s.DeleteAllOf(context.Background(), apps.EngineLocal, "jellyfin", ""); !errors.Is(err, ErrInstalled) {
+		t.Fatalf("with no apps dir, err = %v; want ErrInstalled", err)
+	}
+	if got := s.ListIn(context.Background(), apps.EngineLocal, "jellyfin"); len(got) != 1 {
+		t.Errorf("backups were deleted: %v", names(got))
+	}
+}
+
+// A repository that cannot be listed is an error, not "deleted 0".
+func TestDeleteAllOfReportsAnUnreadableEngine(t *testing.T) {
+	remote := backuptest.NewRemote("kopia")
+	remote.Seed("jellyfin", older)
+	remote.ListErr = errors.New("repository unreachable")
+	if _, err := New(remote).DeleteAllOf(context.Background(), "kopia", "jellyfin", t.TempDir()); err == nil {
+		t.Fatal("DeleteAllOf over an unreadable engine succeeded")
+	}
+}
+
+// A backup that will not go is counted and named, and the rest still go.
+func TestDeleteAllOfCountsFailures(t *testing.T) {
+	remote := backuptest.NewRemote("kopia")
+	remote.Seed("jellyfin", older)
+	remote.Seed("jellyfin", newer)
+	remote.DeleteErr = errors.New("locked")
+	res, err := New(remote).DeleteAllOf(context.Background(), "kopia", "jellyfin", t.TempDir())
+	if err != nil {
+		t.Fatalf("DeleteAllOf: %v", err)
+	}
+	if res.Failed != 2 || res.Deleted != 0 || !strings.Contains(res.Error, "locked") {
+		t.Errorf("result = %+v; want 2 failed with the engine's reason", res)
+	}
+}
+
+// The page-wide "delete all uninstalled" leaves installed apps and skipped apps alone.
+func TestDeleteUninstalledSparesInstalledAndSkipped(t *testing.T) {
+	local := backuptest.NewLocalLike(apps.EngineLocal)
+	local.Seed("jellyfin", older)  // installed
+	local.Seed("nextcloud", older) // uninstalled
+	local.Seed("nextcloud", newer)
+	local.Seed("immich", older) // uninstalled, but being restored
+	appsDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(appsDir, "jellyfin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	s := New(local)
+	got, err := s.DeleteUninstalled(context.Background(), apps.EngineLocal, appsDir,
+		func(app string) bool { return app == "immich" })
+	if err != nil {
+		t.Fatalf("DeleteUninstalled: %v", err)
+	}
+	if len(got) != 1 || got[0].App != "nextcloud" || got[0].Deleted != 2 {
+		t.Fatalf("results = %+v; want nextcloud alone, 2 deleted", got)
+	}
+	for _, app := range []string{"jellyfin", "immich"} {
+		if l := s.ListIn(context.Background(), apps.EngineLocal, app); len(l) != 1 {
+			t.Errorf("%s was touched: %v", app, names(l))
+		}
+	}
+}

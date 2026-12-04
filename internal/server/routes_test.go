@@ -89,6 +89,23 @@ func TestGlobalBackupRoutesAreReachable(t *testing.T) {
 		t.Errorf("DELETE with no engine = %d %s; want 400 saying the engine is required",
 			rec.Code, rec.Body.String())
 	}
+
+	// The bulk deletes. A bare DELETE /api/backups is refused: it reads as "delete
+	// every backup", and the only bulk delete there is clears uninstalled apps.
+	for _, url := range []string{"/api/backups", "/api/backups?engine=local", "/api/backups/jellyfin"} {
+		req = httptest.NewRequest(http.MethodDelete, url, nil)
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("DELETE %s = %d %s; want 400", url, rec.Code, rec.Body.String())
+		}
+	}
+	req = httptest.NewRequest(http.MethodDelete, "/api/backups?engine=local&uninstalled=true", nil)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"results"`) {
+		t.Errorf("DELETE uninstalled = %d %s; want 200 with results", rec.Code, rec.Body.String())
+	}
 }
 
 // The engine routes must work on a box with no Docker and no repository: an

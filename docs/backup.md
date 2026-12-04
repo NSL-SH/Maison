@@ -1326,9 +1326,46 @@ What follows from it:
   listed, restorable or deletable, which is what keeps a user's history reachable after
   they switch.
 - **The Backups page is a tab per engine.** Everything inside a tab — the app list,
-  the totals, the "your files" card, the same-disk warning — belongs to that engine,
-  and so does every button in it. The app's own Backups tab keeps a single list with a
+  the totals, the "your files" section, the same-disk warning — belongs to that engine,
+  and so does every button in it. It is drawn as one panel the open tab joins, headed
+  by what the destination is (offsite or not, encrypted or not, what it holds, free
+  space, its Settings), so its contents read as the destination's rather than as page
+  sections that change on click. The app's own Backups tab keeps a single list with a
   group header per engine, because it is one app across all of them.
+
+### Deleting in bulk
+
+The panel's app list is split into **installed** and **uninstalled** apps, and only the
+second can be cleared in bulk:
+
+```
+DELETE /api/backups/<app>?engine=<id>                  every backup of one uninstalled app
+DELETE /api/backups?engine=<id>&uninstalled=true       every uninstalled app's backups
+```
+
+- **One engine, always.** The same rule as the single delete above: the engine is
+  required, and the other destination may hold the only copy left. The page warns when
+  it does not — "no other destination holds backups of this app: these are the last
+  ones" — judged from its own listing, so an engine whose listing failed counts as
+  holding nothing and the warning errs towards showing.
+- **Uninstalled only, checked on the server.** `Set.DeleteAllOf` re-reads whether the
+  app's folder exists at the moment of deleting and refuses an installed app with 409
+  (`backup.ErrInstalled`): the page's list can be minutes old. An installed app's
+  backups — the one taken before its last update among them — stay one row at a time.
+- **Not while a backup or restore of the app runs.** A restore of an uninstalled app
+  has no folder until it lands, so it looks uninstalled throughout; the per-app delete
+  answers 409 and the all-apps delete skips it.
+- **Backup by backup, past failures.** A snapshot that will not go is counted and its
+  reason returned (`DeleteResult`); the others still go. The request is detached from
+  the client (15 min bound), since a repository deletes snapshot by snapshot.
+- **A bare `DELETE /api/backups` is a 400.** Without `uninstalled=true` it would read
+  as "delete every backup", which this server does not do.
+- **Space on a repository comes back later.** Deleting a snapshot frees nothing until
+  the engine's own maintenance runs, so the confirmation says so rather than promising
+  the size it lists.
+
+Bulk deletes are logged (`backups: deleted N backup(s) of … from <engine>`), not written
+to the settings audit trail: they are data, like the single delete, not a setting.
 - **The user-data set is read per engine too.** `UserData.Engine()` is still the
   writer, because writing the set is the schedule's job and the schedule has one
   destination; but `ListIn`/`AvailableIn`/`Restore` take an engine, so a box that wrote

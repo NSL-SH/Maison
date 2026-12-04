@@ -195,6 +195,33 @@ export function deleteBackup(app: string, name: string, engine: string): Promise
   )
 }
 
+/** What a bulk delete did to one app's backups in one engine. `failed` backups are
+ *  still there, and `error` is the first reason. */
+export interface DeleteResult {
+  app: string
+  deleted: number
+  failed?: number
+  error?: string
+}
+
+/** Deletes every backup of one UNINSTALLED app from ONE engine. The server refuses an
+ *  installed app (409): its backups go one row at a time. */
+export async function deleteAppBackups(app: string, engine: string): Promise<DeleteResult[]> {
+  const r = await api.del<{ results: DeleteResult[] }>(
+    `/api/backups/${encodeURIComponent(app)}?engine=${encodeURIComponent(engine)}`,
+  )
+  return r.results ?? []
+}
+
+/** Deletes every uninstalled app's backups from ONE engine. Never across engines: the
+ *  other destination may hold the only copy left. */
+export async function deleteUninstalledBackups(engine: string): Promise<DeleteResult[]> {
+  const r = await api.del<{ results: DeleteResult[] }>(
+    `/api/backups?engine=${encodeURIComponent(engine)}&uninstalled=true`,
+  )
+  return r.results ?? []
+}
+
 /** What to call an engine on screen.
  *
  *  Three sources, in order: the name the deployment provisioned (a PCS calls its

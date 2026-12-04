@@ -21,7 +21,11 @@
    *      and it serialises by stopping containers — two per-engine schedules would be
    *      two things stopping the same app on two different nights.
    *
-   *   3. EVERYTHING ELSE BELONGS TO AN ENGINE, so it lives in that engine's tab.
+   *   3. EVERYTHING ELSE BELONGS TO AN ENGINE, so it lives in that engine's panel — one
+ *      frame the tab opens onto, headed by what the destination is (offsite or not,
+ *      encrypted or not, what it holds, its Settings), with its files and its apps'
+ *      backups inside it. They used to be cards of their own under a strip of tab
+ *      links, styled like the page-wide cards above, and read as page sections.
    *      Retention above all: tiers are handed to a repository's own policy engine and
    *      mean twenty-three full copies on a local disk, so one set of numbers for the
    *      box was a number that was either inert or dangerous depending on which engine
@@ -71,10 +75,13 @@
     fetchAllBackups,
     restoreBackup,
     deleteBackup,
+    deleteAppBackups,
+    deleteUninstalledBackups,
     engineLabel,
     renderStamp,
     type EngineBackups,
     type Backup,
+    type DeleteResult,
   } from '../../stores/backups'
   import { backupLive, subscribeBackup } from '../../stores/backuplive'
   import { ApiError } from '../../api/client'
@@ -795,6 +802,73 @@
     opened[app] = !isOpen(app)
   }
 
+  // --- what uninstalled apps left behind (docs/backup.md, "Deleting in bulk") --------
+  //
+  // The list is split in two because the two halves are different decisions. An
+  // installed app's backups are its safety net — the one taken before its last update
+  // among them — and go one row at a time. An uninstalled app's are what is left of
+  // something the owner already decided to remove, and clearing them is one decision,
+  // per app or for all of them at once. Always in ONE destination: the tab's.
+
+  const installedGroups = $derived(active?.apps.filter((g) => !g.orphan) ?? [])
+  const orphanGroups = $derived(active?.apps.filter((g) => g.orphan) ?? [])
+  const orphanTotal = $derived(orphanGroups.reduce((n, g) => n + g.total, 0))
+
+  /** Whether another destination holds a backup of app, by the page's own listing. An
+   *  engine whose listing failed counts as holding nothing, so this errs towards
+   *  warning that these are the last copies — never towards saying they are not. */
+  const heldElsewhere = (app: string) =>
+    engines.some((e) => e.engine !== active?.engine && e.apps.some((g) => g.app === app && g.backups.length > 0))
+
+  const appName = (app: string) => tileOf.get(app)?.name || app
+
+  /** The uninstalled apps whose last backups are in this destination. */
+  const lastHere = $derived(orphanGroups.filter((g) => !heldElsewhere(g.app)).map((g) => appName(g.app)))
+
+  /** A repository frees space on its own clean-up, not when a snapshot is deleted.
+   *  Its backups take nothing on this disk (`used` is 0), which is how it is told. */
+  const freesLater = $derived(!!active && active.used < active.total)
+
+  /** The bulk delete being confirmed or run: `<engine>:<app>`, or `<engine>:*` for all
+   *  uninstalled apps. Keyed by engine so switching tabs never arms the other one. */
+  let bulkAsk = $state('')
+  let bulkBusy = $state('')
+  /** The outcome, per engine. Not per app: a successful per-app delete removes the
+   *  group it would have been shown in. */
+  let bulkNote = $state<{ engine: string; text: string; bad: boolean } | null>(null)
+  const bulkKey = (app: string) => `${active?.engine ?? ''}:${app}`
+
+  function askBulk(app: string) {
+    bulkAsk = bulkKey(app)
+    bulkNote = null
+  }
+
+  async function runBulk(app: string) {
+    if (!active) return
+    const engine = active.engine
+    const key = bulkKey(app)
+    bulkAsk = ''
+    bulkBusy = key
+    bulkNote = null
+    busy = true
+    try {
+      const results: DeleteResult[] =
+        app === '*' ? await deleteUninstalledBackups(engine) : await deleteAppBackups(app, engine)
+      const deleted = results.reduce((n, r) => n + r.deleted, 0)
+      const failed = results.reduce((n, r) => n + (r.failed ?? 0), 0)
+      const why = results.find((r) => r.error)?.error ?? ''
+      bulkNote = failed
+        ? { engine, text: $t('backups_delete_partial', { failed: String(failed), error: why }), bad: true }
+        : { engine, text: $t('backups_deleted_n', { count: String(deleted) }), bad: false }
+    } catch (e) {
+      bulkNote = { engine, text: e instanceof Error ? e.message : String(e), bad: true }
+    } finally {
+      bulkBusy = ''
+      busy = false
+      await loadArchives()
+    }
+  }
+
   // --- the two layers (docs/ux.md) ------------------------------------------------
 
   /** The installed apps' tiles, for each backup group's icon and display name. An
@@ -848,8 +922,9 @@
   })
   const keyUpFront = $derived(!!activeInfo && (keyAtRisk || !!keyPinned[activeInfo.id]))
 
-  /** The open destination's settings fold. Folded by default: what is in it — where
-   *  the storage is, what it keeps, its key — is set once and rarely revisited. */
+  /** The open destination's settings, opened from the panel's head. Closed by default:
+   *  what is in them — where the storage is, what it keeps, its key — is set once and
+   *  rarely revisited. */
   let settingsOpen = $state(false)
 </script>
 
@@ -997,12 +1072,19 @@
   {/if}
 </section>
 
-<!-- ── One tab per engine ─────────────────────────────────────────────────────────
-     Each tab is that engine's repository and nothing else: what lands in it, how it is
-     protected, how long it keeps things, and what it holds. Engines are independent —
+<!-- ── One panel per destination ──────────────────────────────────────────────────
+     Each tab is that destination's repository and nothing else: what lands in it, how it
+     is protected, how long it keeps things, and what it holds. Engines are independent —
      what is in one has no bearing on what is in another — which is why a merged view
      had to describe a backup as being "in two places at once", a phrase that stopped
-     being expressible the moment a second remote engine was possible. -->
+     being expressible the moment a second remote engine was possible.
+
+     Drawn as ONE frame the tab opens onto, not as cards under a strip of links. When
+     "Your files" and the app list were cards of their own, they looked exactly like the
+     page-wide cards above them and read as page sections that merely changed on click;
+     only the settings fold at the bottom said which destination it was about. The
+     panel's head says it first — the destination's name and what it is — and everything
+     below it is visibly inside. -->
 <div class="tabs" role="tablist">
   {#each engines as e (e.engine)}
     <button
@@ -1024,17 +1106,212 @@
 </div>
 
 {#if listError}
-  <section class="card"><p class="err">{listError}</p></section>
+  <section class="panel"><div class="psec"><p class="err">{listError}</p></div></section>
 {:else if loading && !engines.length}
-  <section class="card"><p class="empty">{$t('loading')}</p></section>
+  <section class="panel"><div class="psec"><p class="empty">{$t('loading')}</p></div></section>
 {:else if active}
-  <!-- ── What only the owner can do here, first ───────────────────────────────────
-       Approving the engine, entering its key, choosing its storage or its password:
-       nothing reaches this destination until it is done, so it leads the tab rather
-       than waiting in the settings fold. So does saving the key while no copy of it
-       has left the box. -->
-  {#if needsOwner || keyUpFront}
-    <section class="card attention">
+  <section class="panel" role="tabpanel">
+    <!-- What this destination is, before what it holds: where the copies live, whether
+         they are encrypted, and what they add up to. The totals used to sit inside the
+         app list, where they read as a fact about the apps rather than the storage. -->
+    <header class="phead">
+      <div class="pid">
+        <strong>{label(active.engine, active.name)}</strong>
+        <span class="facts">
+          {active.offsite ? $t('backup_tier_remote') : $t('backup_tier_local')}
+          {#if activeInfo?.encrypted && activeInfo.has_key}· {$t('backup_dest_encrypted')}
+          {:else if activeInfo && !activeInfo.encrypted}· {$t('backup_dest_plain')}{/if}
+          · {$t('backups_total', { used: renderSize(active.total) })}
+          <!-- Only where it is a different number: for an engine that keeps its archives
+               on this disk the two are the same, and printing both read as a tautology. -->
+          {#if active.total !== active.used}
+            · {$t('backups_local_used', { used: renderSize(active.used) })}
+          {/if}
+          {#if free !== null}
+            · {$t('backups_free', { free: renderSize(free) })}
+          {/if}
+        </span>
+      </div>
+      <!-- The destination's settings: set once, rarely revisited, so folded — but opened
+           from the head, beside the name they are the settings of, rather than from a
+           fold at the bottom that was the only thing on the tab naming the destination. -->
+      <button
+        type="button"
+        class="ghost settings-toggle"
+        aria-expanded={settingsOpen}
+        onclick={() => (settingsOpen = !settingsOpen)}
+      >
+        {$t('backup_settings')}
+        <span class="caret" class:open={settingsOpen} aria-hidden="true">›</span>
+      </button>
+    </header>
+
+    {#if settingsOpen}
+      <div class="psec adv">
+        {@render engineSettings()}
+      </div>
+    {/if}
+
+    <!-- ── What only the owner can do here, first ─────────────────────────────────
+         Approving the engine, entering its key, choosing its storage or its password:
+         nothing reaches this destination until it is done, so it leads the panel rather
+         than waiting in the settings. So does saving the key while no copy of it has
+         left the box. -->
+    {#if needsOwner || keyUpFront}
+      <div class="psec attention">
+        {@render ownerSteps()}
+      </div>
+    {/if}
+
+    <!-- Your files first: the backend's two sets are apps and user data, and the user
+         data one is not an app — putting it inside the list below would file it under a
+         heading that is a list of apps. -->
+    <div class="psec">
+      <UserDataCard data={active.user_data} engine={active.engine} onchanged={loadArchives} flat />
+    </div>
+
+    <!-- Every backup this destination holds, grouped by app. This list is what an app's
+         own Backups tab cannot be: it reaches the backups of an app that is gone
+         (uninstalling removes the tile and its tab with it — and "I uninstalled it and
+         regret it" is the most common reason to want a restore), and it puts the cost on
+         the same screen as the delete button. -->
+    <div class="psec">
+      <h4>{$t('backups_stored')}<InfoTip text={$t('backups_stored_hint')} /></h4>
+
+      {#if !active.apps.length}
+        <p class="empty">{$t('backups_empty')}</p>
+      {:else}
+        {#if installedGroups.length}
+          {#if orphanGroups.length}<h5 class="subhead">{$t('backups_installed')}</h5>{/if}
+          {#each installedGroups as group (group.app)}
+            {@render appGroup(group)}
+          {/each}
+        {/if}
+      {/if}
+
+      {#if orphanGroups.length || bulkNote?.engine === active.engine}
+        <div class="uninstalled">
+          <div class="subhead-row">
+            <h5 class="subhead">{$t('backups_uninstalled')}</h5>
+            {#if orphanGroups.length > 1 && bulkAsk !== bulkKey('*')}
+              <button
+                class="btn danger small"
+                disabled={busy || !!bulkBusy}
+                onclick={() => askBulk('*')}
+              >
+                {bulkBusy === bulkKey('*')
+                  ? `${$t('backup_deleting')}…`
+                  : $t('backups_delete_uninstalled', {
+                      count: String(orphanGroups.length),
+                      size: renderSize(orphanTotal),
+                    })}
+              </button>
+            {/if}
+          </div>
+          {#if orphanGroups.length}
+            <p class="hint quiet">{$t('backups_uninstalled_hint')}</p>
+          {/if}
+
+          {#if bulkAsk === bulkKey('*')}
+            {@render bulkConfirm('*', $t('backups_delete_uninstalled_confirm', {
+              count: String(orphanGroups.length),
+              name: label(active.engine, active.name),
+            }), lastHere.length ? $t('backups_last_copy_some', { list: lastHere.join(', ') }) : '')}
+          {/if}
+
+          {#if bulkNote?.engine === active.engine}
+            <p class={bulkNote.bad ? 'err' : 'hint'} role="status">{bulkNote.text}</p>
+          {/if}
+
+          {#each orphanGroups as group (group.app)}
+            {@render appGroup(group)}
+          {/each}
+        </div>
+      {/if}
+    </div>
+  </section>
+{/if}
+
+<!-- One app's group: a heading that folds, and its rows. An uninstalled app's group
+     also carries "delete all", under its rows rather than on the heading — the heading
+     is the fold toggle, and a destructive button there is one mis-aimed tap away. -->
+{#snippet appGroup(group: (typeof orphanGroups)[number])}
+  <div class="group" class:open={isOpen(group.app)}>
+    <!-- The heading is the control. An app with a nightly schedule accumulates archives
+         faster than anything else on this page, so the list is folded away and the
+         heading carries what the folded rows would have said: how many there are and
+         what they cost. -->
+    <h5>
+      <button
+        type="button"
+        class="group-head"
+        aria-expanded={isOpen(group.app)}
+        onclick={() => toggle(group.app)}
+      >
+        <span class="chev" class:open={isOpen(group.app)} aria-hidden="true">›</span>
+        {#if tileOf.get(group.app)?.icon}
+          <img class="aicon" src={tileOf.get(group.app)?.icon} alt="" />
+        {:else}
+          <span class="aicon blank" aria-hidden="true">{group.app.slice(0, 1).toUpperCase()}</span>
+        {/if}
+        <!-- No "uninstalled" tag: the list it sits in already says so. -->
+        <span class="name" title={group.orphan ? $t('backups_orphan_hint') : undefined}>{appName(group.app)}</span>
+        <span class="count">{$t('backups_count', { count: String(group.backups.length) })}</span>
+        <span class="size">{renderSize(group.total)}</span>
+      </button>
+    </h5>
+    {#if isOpen(group.app)}
+      <!-- showEngine is off: this panel is already one engine, so naming it above every
+           app would repeat the tab label down the page. -->
+      <BackupRows
+        backups={group.backups}
+        showEngine={false}
+        {busy}
+        onrestore={(b) => restore(group.app, b)}
+        ondelete={(b) => remove(group.app, b)}
+      />
+      {#if group.orphan && active && group.backups.length > 1}
+        <div class="group-foot">
+          {#if bulkAsk === bulkKey(group.app)}
+            {@render bulkConfirm(group.app, $t('backups_delete_app_confirm', {
+              count: String(group.backups.length),
+              app: appName(group.app),
+              name: label(active.engine, active.name),
+            }), heldElsewhere(group.app) ? '' : $t('backups_last_copy_app'))}
+          {:else}
+            <button
+              class="btn danger small"
+              disabled={busy || !!bulkBusy}
+              onclick={() => askBulk(group.app)}
+            >
+              {bulkBusy === bulkKey(group.app)
+                ? `${$t('backup_deleting')}…`
+                : $t('backups_delete_app', { count: String(group.backups.length) })}
+            </button>
+          {/if}
+        </div>
+      {/if}
+    {/if}
+  </div>
+{/snippet}
+
+<!-- A bulk delete's confirmation, inline like a row's (BackupRows): what goes, from
+     which destination, whether these are the last copies anywhere, and — for a
+     repository — that the space comes back later rather than now. -->
+{#snippet bulkConfirm(app: string, question: string, last: string)}
+  <div class="bulk-ask" role="alert">
+    <p class="warn">{question}</p>
+    {#if last}<p class="warn strong">{last}</p>{/if}
+    {#if freesLater}<p class="hint quiet">{$t('backups_space_later')}</p>{/if}
+    <div class="actions">
+      <button class="btn" onclick={() => (bulkAsk = '')}>{$t('cancel')}</button>
+      <button class="btn danger" disabled={busy} onclick={() => runBulk(app)}>{$t('confirm')}</button>
+    </div>
+  </div>
+{/snippet}
+
+<!-- What only the owner can do for the open destination. -->
+{#snippet ownerSteps()}
       <!-- An engine an installed app brought. Enabling it approves the image Maison will
            run as root with every app's data in scope, so the image is shown and the click
            is the owner's — nothing runs in it before. -->
@@ -1160,93 +1437,10 @@
       {:else if keyUpFront && activeInfo}
         {@render keyBlock(activeInfo)}
       {/if}
-    </section>
-  {/if}
+{/snippet}
 
-  <!-- Your files first: the backend's two sets are apps and user data, and the user
-       data one is not an app — putting it inside the list below would file it under a
-       heading that is a list of apps. -->
-  <UserDataCard data={active.user_data} engine={active.engine} onchanged={loadArchives} />
-
-  <!-- Every backup this engine holds, grouped by app. This list is what an app's own
-       Backups tab cannot be: it reaches the backups of an app that is gone
-       (uninstalling renames the folder, so the tile and its tab disappear with it — and
-       "I uninstalled it and regret it" is the most common reason to want a restore),
-       and it puts the cost on the same screen as the delete button. -->
-  <section class="card">
-    <h4>{$t('backups_stored')}<InfoTip text={$t('backups_stored_hint')} /></h4>
-
-    <!-- What this engine holds, and — only where it is a different number — what that
-         costs on this disk.
-         They are two genuinely different questions for a repository, whose snapshots
-         cost nothing here. For an engine that keeps its archives on this disk they are
-         the same number, and printing it twice beside "free" read as a tautology:
-         "0 B in backups · 0 B on this disk". -->
-    <p class="totals">
-      {$t('backups_total', { used: renderSize(active.total) })}
-      {#if active.total !== active.used}
-        · {$t('backups_local_used', { used: renderSize(active.used) })}
-      {/if}
-      {#if free !== null}
-        · {$t('backups_free', { free: renderSize(free) })}
-      {/if}
-    </p>
-
-    {#if !active.apps.length}
-      <p class="empty">{$t('backups_empty')}</p>
-    {:else}
-      {#each active.apps as group (group.app)}
-        <div class="group" class:open={isOpen(group.app)}>
-          <!-- The heading is the control. An app with a nightly schedule accumulates
-               archives faster than anything else on this page, so the list is folded
-               away and the heading carries what the folded rows would have said: how
-               many there are and what they cost. -->
-          <h5>
-            <button
-              type="button"
-              class="group-head"
-              aria-expanded={isOpen(group.app)}
-              onclick={() => toggle(group.app)}
-            >
-              <span class="chev" class:open={isOpen(group.app)} aria-hidden="true">›</span>
-              {#if tileOf.get(group.app)?.icon}
-                <img class="aicon" src={tileOf.get(group.app)?.icon} alt="" />
-              {:else}
-                <span class="aicon blank" aria-hidden="true">{group.app.slice(0, 1).toUpperCase()}</span>
-              {/if}
-              <span class="name">{tileOf.get(group.app)?.name || group.app}</span>
-              {#if group.orphan}
-                <span class="tag" title={$t('backups_orphan_hint')}>{$t('backups_orphan')}</span>
-              {/if}
-              <span class="count">{$t('backups_count', { count: String(group.backups.length) })}</span>
-              <span class="size">{renderSize(group.total)}</span>
-            </button>
-          </h5>
-          {#if isOpen(group.app)}
-            <!-- showEngine is off: this tab is already one engine, so naming it above
-                 every app would repeat the tab label down the page. -->
-            <BackupRows
-              backups={group.backups}
-              showEngine={false}
-              {busy}
-              onrestore={(b) => restore(group.app, b)}
-              ondelete={(b) => remove(group.app, b)}
-            />
-          {/if}
-        </div>
-      {/each}
-    {/if}
-  </section>
-
-  <!-- ── This destination's settings, folded ──────────────────────────────────────
-       What the destination is, what goes to it, how long it keeps things and its key:
-       set once, rarely revisited, and in words an owner need not know. -->
-  <details class="card advanced" bind:open={settingsOpen}>
-    <summary>
-      <span class="caret" aria-hidden="true">›</span>
-      {$t('backup_settings_for', { name: label(active.engine, active.name) })}
-    </summary>
-    <div class="adv">
+<!-- The open destination's settings. -->
+{#snippet engineSettings()}
       {#if activeInfo?.approved && !activeInfo.needs_approval}
         <p class="hint quiet">
           {$t('backup_approved_fact', { image: activeInfo.approved })}
@@ -1411,9 +1605,7 @@
       <div class="actions">
         <button class="ghost" onclick={rescan} disabled={busy}>{$t('backup_engines_rescan')}</button>
       </div>
-    </div>
-  </details>
-{/if}
+{/snippet}
 
 <!-- The key of an encrypted destination: up front while no copy has left the box,
      in the settings fold after. -->
@@ -1605,11 +1797,10 @@
     margin-left: 1.45rem;
   }
 
-  /* What the owner has to do for this destination, ahead of its backups. */
-  .attention {
-    border-left: 4px solid var(--progress-backup);
-    /* The card after it is UserDataCard's, which `.card + .card` cannot reach. */
-    margin-bottom: 1rem;
+  /* What the owner has to do for this destination, ahead of its backups: a bar on the
+     section's edge, inside the panel's frame rather than a card beside it. */
+  .psec.attention {
+    box-shadow: inset 4px 0 0 var(--progress-backup);
   }
   .attention .recovery {
     margin-top: 0;
@@ -1626,35 +1817,120 @@
     margin: 0;
   }
 
-  /* The destination's settings fold. */
-  .advanced {
-    padding: 0;
+  /* ── The destination's panel ──────────────────────────────────────────────────
+     One frame the open tab joins: the tab's bottom edge is the panel's top border, so
+     what is below reads as belonging to the tab rather than to the page. */
+  .panel {
+    box-sizing: border-box;
+    max-width: 46rem;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 0 12px 12px 12px;
+    color: var(--text);
   }
-  .advanced > summary {
-    list-style: none;
+  .phead {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
-    padding: 0.8rem 1.25rem;
-    font-size: 0.88rem;
-    font-weight: 600;
-    color: var(--text-muted);
-    cursor: pointer;
-    user-select: none;
+    gap: 0.75rem;
+    padding: 0.85rem 1.25rem;
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--border);
+    border-radius: 0 12px 0 0;
   }
-  .advanced > summary::-webkit-details-marker {
-    display: none;
+  .pid {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+  }
+  .pid strong {
+    font-size: 0.95rem;
+  }
+  .facts {
+    font-size: 0.8rem;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .settings-toggle {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
   }
   .caret {
     display: inline-block;
     width: 0.75rem;
     transition: transform 0.12s ease;
   }
-  .advanced[open] > summary .caret {
+  .caret.open {
     transform: rotate(90deg);
   }
-  .adv {
-    padding: 0 1.25rem 1.1rem;
+  /* The panel's parts are sections split by a rule, not cards of their own. */
+  .psec {
+    padding: 1rem 1.25rem;
+  }
+  .psec + .psec {
+    border-top: 1px solid var(--border);
+  }
+  .psec.adv {
+    background: color-mix(in srgb, var(--surface-2) 50%, transparent);
+  }
+
+  /* Installed and uninstalled apps: two lists under one heading. */
+  .subhead {
+    margin: 0.75rem 0 0.35rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-subtle);
+  }
+  .uninstalled {
+    margin-top: 1.25rem;
+  }
+  .subhead-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .subhead-row .subhead {
+    margin: 0;
+    flex: 1;
+  }
+  .uninstalled > .hint {
+    margin: 0.2rem 0 0.6rem;
+  }
+  .group-foot {
+    margin: 0.5rem 0 0;
+    display: flex;
+    justify-content: flex-end;
+  }
+  .bulk-ask {
+    margin: 0.5rem 0 0.75rem;
+    padding: 0.6rem 0.75rem;
+    border: 1px solid var(--orange);
+    border-radius: 8px;
+    flex: 1;
+  }
+  .bulk-ask p {
+    margin: 0 0 0.35rem;
+  }
+  .bulk-ask .strong {
+    font-weight: 600;
+  }
+  .bulk-ask .actions {
+    margin-top: 0.5rem;
+    justify-content: flex-end;
+  }
+  button.danger {
+    color: var(--red);
+    border-color: color-mix(in srgb, var(--red) 45%, var(--border));
+  }
+  button.small {
+    padding: 0.25rem 0.6rem;
+    font-size: 0.8rem;
   }
 
   /* The app's tile icon on its backup group. */
@@ -1761,22 +2037,26 @@
     line-height: 1.4;
   }
 
+  /* Folder tabs: the open one takes the panel's background and covers the panel's top
+     border beneath it, so tab and panel are one shape. */
   .tabs {
     display: flex;
-    gap: 0.35rem;
+    gap: 0.25rem;
     flex-wrap: wrap;
-    border-bottom: 1px solid var(--border);
-    margin: 1.5rem 0 0.9rem;
+    max-width: 46rem;
+    margin: 1.5rem 0 0;
   }
   .tab {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 0.4rem;
-    border: 0;
     background: none;
-    padding: 0.45rem 0.7rem;
+    border: 1px solid transparent;
+    border-bottom: 0;
+    border-radius: 10px 10px 0 0;
+    padding: 0.5rem 0.85rem;
     margin-bottom: -1px;
-    border-bottom: 2px solid transparent;
     font-size: 0.9rem;
     font-weight: 600;
     color: var(--text-muted);
@@ -1786,8 +2066,20 @@
     color: var(--text);
   }
   .tab.on {
+    z-index: 1;
     color: var(--text);
-    border-bottom-color: var(--primary);
+    background: var(--surface-2);
+    border-color: var(--border);
+    box-shadow: inset 0 2px 0 var(--primary);
+  }
+  .tab.on::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -1px;
+    height: 2px;
+    background: var(--surface-2);
   }
   .badge {
     font-size: 0.7rem;
@@ -1989,16 +2281,6 @@
     font-weight: 400;
     font-variant-numeric: tabular-nums;
     color: var(--text-muted);
-  }
-  .tag {
-    padding: 0.1rem 0.4rem;
-    border-radius: 4px;
-    background: hsla(38, 92%, 90%, 1);
-    color: hsl(30, 80%, 32%);
-    font-size: 0.7rem;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
   }
   /* The key itself: monospaced and selectable in one gesture, because it is
      transcribed by hand often enough that a proportional font is a real hazard —

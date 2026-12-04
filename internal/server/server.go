@@ -679,6 +679,10 @@ func New(cfg config.Config, uiFS fs.FS) http.Handler {
 		r.Post("/backups/userdata/restore", s.handleRestoreUserData)
 		r.Post("/backups/{app}/restore", s.handleRestoreOrphan)
 		r.Delete("/backups/{app}/{name}", s.handleDeleteBackup)
+		// Bulk deletes, uninstalled apps only and one engine at a time — see
+		// handleDeleteAppBackups.
+		r.Delete("/backups/{app}", s.handleDeleteAppBackups)
+		r.Delete("/backups", s.handleDeleteUninstalledBackups)
 
 		r.Get("/store", s.handleStore)
 		r.Get("/store/sources", s.handleStoreSources)

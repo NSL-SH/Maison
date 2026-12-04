@@ -505,6 +505,114 @@ func (s *Set) Delete(ctx context.Context, engine, app, stamp string) error {
 	return p.Delete(ctx, app, stamp)
 }
 
+// ErrInstalled refuses a bulk delete aimed at an app that is installed.
+//
+// The bulk deletes are for clearing what an uninstalled app left behind. For an
+// installed app the same click would also take the backup made before its last
+// update — the one an owner reaches for when an update goes wrong — so that stays one
+// row at a time, deliberately.
+var ErrInstalled = errors.New("this app is installed; its backups are deleted one at a time")
+
+// DeleteResult is what a bulk delete did to one app's backups in one engine.
+type DeleteResult struct {
+	App     string `json:"app"`
+	Deleted int    `json:"deleted"`
+	// Failed counts the backups that are still there. Error is the first reason, which
+	// is the one the page shows: the rest are almost always the same sentence.
+	Failed int    `json:"failed,omitempty"`
+	Error  string `json:"error,omitempty"`
+}
+
+// installed is the orphan test groupApps uses, asked again at the moment of deleting.
+// The page's list can be minutes old, and an app reinstalled since it loaded is no
+// longer the uninstalled app the owner agreed to clear.
+func installed(appsDir, app string) bool {
+	_, err := os.Stat(filepath.Join(appsDir, app))
+	return err == nil
+}
+
+// DeleteAllOf removes every backup of one uninstalled app from ONE engine.
+//
+// Still one engine, for the reason Delete gives: clearing an app's archives off the
+// data disk must leave its offsite snapshots alone. It deletes backup by backup and
+// carries on past a failure, so one stuck snapshot does not keep the rest, and the
+// result says how many are left.
+//
+// appsDir is required: with no way to tell an installed app from an uninstalled one,
+// there is nothing to stand on, and the answer is a refusal.
+func (s *Set) DeleteAllOf(ctx context.Context, engine, app, appsDir string) (DeleteResult, error) {
+	res := DeleteResult{App: app}
+	if !apps.ValidProjectName(app) {
+		return res, fmt.Errorf("invalid app name: %s", app)
+	}
+	if appsDir == "" || installed(appsDir, app) {
+		return res, ErrInstalled
+	}
+	p, ok := s.Get(engine)
+	if !ok {
+		return res, fmt.Errorf("unknown backup engine: %s", engine)
+	}
+	// The engine's own error, not ListIn's silent nothing: "deleted 0" about a
+	// repository that could not be reached would read as an app with no backups.
+	list, err := p.List(ctx, app)
+	if err != nil {
+		return res, err
+	}
+	for _, b := range list {
+		if err := p.Delete(ctx, app, b.Name); err != nil {
+			res.Failed++
+			if res.Error == "" {
+				res.Error = err.Error()
+			}
+			continue
+		}
+		res.Deleted++
+	}
+	return res, nil
+}
+
+// DeleteUninstalled clears every uninstalled app's backups from ONE engine — the
+// "delete all" over the page's uninstalled list. skip names an app to leave alone
+// whatever its state (the server passes the apps a restore is running for: a restore
+// of an uninstalled app has no folder yet, so it looks uninstalled until it lands).
+//
+// One result per app it found, in name order; an app it skipped or that turned out to
+// be installed has none.
+func (s *Set) DeleteUninstalled(ctx context.Context, engine, appsDir string, skip func(app string) bool) ([]DeleteResult, error) {
+	if appsDir == "" {
+		return nil, ErrInstalled
+	}
+	p, ok := s.Get(engine)
+	if !ok {
+		return nil, fmt.Errorf("unknown backup engine: %s", engine)
+	}
+	all, err := p.ListAll(ctx)
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(all))
+	for app := range all {
+		names = append(names, app)
+	}
+	sort.Strings(names)
+	out := []DeleteResult{}
+	for _, app := range names {
+		if (skip != nil && skip(app)) || installed(appsDir, app) {
+			continue
+		}
+		res, err := s.DeleteAllOf(ctx, engine, app, appsDir)
+		if errors.Is(err, ErrInstalled) {
+			continue
+		}
+		if err != nil {
+			res.Failed = len(all[app])
+			res.Error = err.Error()
+		}
+		out = append(out, res)
+	}
+	return out, nil
+}
+
 // validName rejects an app or backup name that is not one, before any engine is
 // asked about it.
 //

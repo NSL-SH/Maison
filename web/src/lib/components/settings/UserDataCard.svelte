@@ -26,12 +26,16 @@
     data,
     engine,
     onchanged,
+    flat = false,
   }: {
     data: UserDataBackups
     /** The engine whose tab this card is in. Restores name it, so a snapshot in an
      *  engine that is no longer the default is still restorable. */
     engine: string
     onchanged: () => void
+    /** A section of the destination's panel rather than a card of its own: the panel
+     *  draws the frame, so this one must not draw a second. */
+    flat?: boolean
   } = $props()
 
   // Which backup is being restored, and how. Null means the picker is closed — the
@@ -91,7 +95,7 @@
   }
 </script>
 
-<section class="card">
+<section class="card" class:flat>
   <h4>{$t('user_data')}</h4>
   <p class="hint">{$t('user_data_hint', { source: data.source })}</p>
 
@@ -240,6 +244,14 @@
     border-radius: 12px;
     padding: 1rem 1.25rem;
     margin-bottom: 1.25rem;
+  }
+  .card.flat {
+    max-width: none;
+    background: none;
+    border: 0;
+    border-radius: 0;
+    padding: 0;
+    margin: 0;
   }
   h4 {
     margin: 0 0 0.25rem;

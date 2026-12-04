@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"sync"
 	"time"
@@ -362,6 +363,89 @@ func (s *Server) handleDeleteBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// bulkDeleteTimeout bounds a bulk delete. A repository deletes snapshot by snapshot,
+// each a subprocess, so a long-uninstalled app with a year of nightlies is minutes of
+// work — and it must not stop half-way because the owner closed the tab.
+const bulkDeleteTimeout = 15 * time.Minute
+
+// bulkDeleteContext detaches a bulk delete from the request: a half-finished one is
+// harmless but leaves the owner a list that disagrees with what they just confirmed.
+func bulkDeleteContext(r *http.Request) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(r.Context()), bulkDeleteTimeout)
+}
+
+// restoreRunning reports whether a backup or restore is in flight for app. A restore
+// of an uninstalled app has no folder until it lands, so it looks uninstalled the
+// whole time it is running — and deleting the archive it is reading is the one thing
+// a bulk delete must never do.
+func (s *Server) restoreRunning(app string) bool {
+	if s.apps == nil {
+		return false
+	}
+	for _, st := range s.apps.Backups() {
+		if st.ID == app && st.Phase != apps.PhaseError {
+			return true
+		}
+	}
+	return false
+}
+
+// handleDeleteAppBackups removes every backup of one UNINSTALLED app from ONE engine.
+//
+// The same two rules as handleDeleteBackup, plus a third: the engine is required and
+// there is no "everywhere"; the names are validated; and the app must not be installed
+// (backup.ErrInstalled), re-checked here rather than trusted from the page.
+func (s *Server) handleDeleteAppBackups(w http.ResponseWriter, r *http.Request) {
+	app := chi.URLParam(r, "app")
+	engine := r.URL.Query().Get("engine")
+	if engine == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "engine is required"})
+		return
+	}
+	if s.restoreRunning(app) {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "a backup or restore of this app is running"})
+		return
+	}
+	ctx, cancel := bulkDeleteContext(r)
+	defer cancel()
+	res, err := s.engines.DeleteAllOf(ctx, engine, app, s.cfg.AppsDir())
+	if errors.Is(err, backup.ErrInstalled) {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		return
+	}
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	log.Printf("backups: deleted %d backup(s) of uninstalled app %s from %s (%d failed)", res.Deleted, app, engine, res.Failed)
+	writeJSON(w, http.StatusOK, map[string]any{"results": []backup.DeleteResult{res}})
+}
+
+// handleDeleteUninstalledBackups clears every uninstalled app's backups from ONE
+// engine. The query must say uninstalled=true: a bare DELETE /api/backups reads as
+// "delete every backup", which is not something this server does.
+func (s *Server) handleDeleteUninstalledBackups(w http.ResponseWriter, r *http.Request) {
+	engine := r.URL.Query().Get("engine")
+	if engine == "" || r.URL.Query().Get("uninstalled") != "true" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "engine and uninstalled=true are required"})
+		return
+	}
+	ctx, cancel := bulkDeleteContext(r)
+	defer cancel()
+	results, err := s.engines.DeleteUninstalled(ctx, engine, s.cfg.AppsDir(), s.restoreRunning)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	deleted, failed := 0, 0
+	for _, res := range results {
+		deleted += res.Deleted
+		failed += res.Failed
+	}
+	log.Printf("backups: deleted %d backup(s) of %d uninstalled app(s) from %s (%d failed)", deleted, len(results), engine, failed)
+	writeJSON(w, http.StatusOK, map[string]any{"results": results})
 }
 
 // handleRestoreOrphan restores an archive for an app with no live folder, from
