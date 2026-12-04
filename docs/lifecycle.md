@@ -142,13 +142,26 @@ dismissed.
 |---|---|---|
 | **Start** | `stackup.Up` — so a fully-down stack whose containers were removed is *recreated*, folders and steps included. | `docker start` on the existing containers. There are no compose files, so there is nothing to declare. |
 | **Stop** | `docker stop` on the project's containers. No steps. The folder stays. | Same. |
-| **Restart** | `docker restart`. **No steps, no folders, no compose** — it is a container-level bounce, not an up. | Same. |
+| **Restart** | **Stop, then Start**: the start runs `stackup.Up`, the whole up sequence. | Stop, then `docker start`. |
 
 An app that declares `lifecycle.stoppable: false` is refused **Stop** (`403`; the menu
 withholds it) — see [`x-compose-app.md`](./x-compose-app.md#lifecycle-what-the-operator-may-do-to-the-app). Start and Restart stay available.
 
-Restart deliberately does *not* run the up sequence. If you want folders and
-its steps re-applied, that is a **Start** (or a config save), not a restart.
+A restart is a stop and a start from Maison's point of view, never a container-level
+bounce. Whatever changed since the app last started reaches it: the variables of
+`.env.app` and of the owner's own list ([`app-env.md`](./app-env.md)), its routes, its
+folders and steps. An owner who restarts an app to apply a change sees it applied. A
+`docker restart` would bring the containers back on the environment they were created
+with, and the restart would look like it did nothing.
+
+Two exceptions:
+
+- **An app that is not stoppable** (Maison's own stack, the gate in front of it) is
+  bounced in place with `docker restart`. It cannot be stopped from here, since
+  nothing would be left to start it again.
+- **An app whose restore was cut short** is refused before the stop. Start would
+  refuse to bring it back (see [Restore](./backup.md)), so stopping it first would
+  leave down an app the owner only meant to bounce.
 
 While any of these run the tile is **busy**: greyed with a `…` overlay and no burger
 menu (see `app-model.md`).

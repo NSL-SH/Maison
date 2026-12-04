@@ -146,7 +146,7 @@
   "app_env_yours": "你的变量",
   "app_env_yours_hint": "会添加到每个应用。由盒子或 {app} 设置的变量不在此列出，也无法修改。",
   "app_env_yours_empty": "还没有你自己的变量。",
-  "app_env_yours_applies": "保存的修改会在每个应用下次启动时生效。删除的变量届时也会从每个应用中移除。此处不会重启任何应用。",
+  "app_env_yours_applies": "保存的修改会在每个应用下次启动或重启时生效。删除的变量届时也会从每个应用中移除。此处不会重启任何应用。",
   "app_env_name": "名称",
   "app_env_value": "值",
   "app_env_value_of": "{key} 的值",

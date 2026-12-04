@@ -146,7 +146,7 @@
   "app_env_yours": "Ihre Variablen",
   "app_env_yours_hint": "Werden jeder App hinzugefügt. Die von Ihrer Box oder {app} gesetzten stehen nicht hier und können nicht geändert werden.",
   "app_env_yours_empty": "Noch keine eigenen Variablen.",
-  "app_env_yours_applies": "Gespeicherte Änderungen erreichen jede App beim nächsten Start. Eine entfernte Variable wird dann auch aus jeder App entfernt. Hier wird nichts neu gestartet.",
+  "app_env_yours_applies": "Gespeicherte Änderungen erreichen jede App beim nächsten Start oder Neustart. Eine entfernte Variable wird dann auch aus jeder App entfernt. Hier wird nichts neu gestartet.",
   "app_env_name": "NAME",
   "app_env_value": "Wert",
   "app_env_value_of": "Wert von {key}",

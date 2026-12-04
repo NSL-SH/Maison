@@ -961,10 +961,33 @@ func (r *Registry) Stop(ctx context.Context, id string) error {
 	return r.dx.StopProject(ctx, id)
 }
 
+// Restart is Stop then Start, as Maison does them: the start runs the whole up
+// sequence (stackup.Up for a managed app), so whatever changed since the app last
+// started reaches it — the variables of .env.app and the owner's own list, its
+// routes, its folders and steps. A `docker restart` would bounce the containers on
+// the environment they were created with, and an owner who restarts an app to
+// apply a change would see nothing happen.
+//
+// The one exception is an app that declares itself not stoppable (Maison's own
+// stack, the gate in front of it): it cannot be stopped from here, since nothing
+// would be left to start it again, so it is bounced in place with `docker restart`.
+//
+// An app whose restore was cut short is refused before the stop, not after it:
+// EnsureStarted would refuse to bring it back, and the restart would have stopped
+// an app the owner only meant to bounce.
 func (r *Registry) Restart(ctx context.Context, id string) error {
 	r.enter(id)
 	defer r.leave(id)
-	return r.dx.RestartProject(ctx, id)
+	if !r.Stoppable(id) {
+		return r.dx.RestartProject(ctx, id)
+	}
+	if r.RestoreInterrupted(id) {
+		return fmt.Errorf("%s was not restarted: an interrupted restore left its data incomplete", id)
+	}
+	if err := r.dx.StopProject(ctx, id); err != nil {
+		return err
+	}
+	return r.EnsureStarted(ctx, id)
 }
 
 // Stoppable reports whether the app allows Maison to stop it — x-compose-app

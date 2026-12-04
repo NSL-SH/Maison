@@ -152,7 +152,7 @@
   "app_env_yours": "Your variables",
   "app_env_yours_hint": "Added to every app. The ones your box or {app} set are not listed here and cannot be changed.",
   "app_env_yours_empty": "No variables of your own yet.",
-  "app_env_yours_applies": "Saved changes reach each app the next time it starts. A variable you remove is taken out of each app then too. Nothing is restarted here.",
+  "app_env_yours_applies": "Saved changes reach each app the next time it starts or is restarted. A variable you remove is taken out of each app then too. Nothing is restarted here.",
   "app_env_name": "NAME",
   "app_env_value": "value",
   "app_env_value_of": "Value of {key}",

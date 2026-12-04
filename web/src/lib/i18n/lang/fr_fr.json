@@ -152,7 +152,7 @@
   "app_env_yours": "Vos variables",
   "app_env_yours_hint": "Ajoutées à chaque app. Celles que définissent votre box ou {app} ne sont pas listées ici et ne peuvent pas être modifiées.",
   "app_env_yours_empty": "Aucune variable à vous pour l'instant.",
-  "app_env_yours_applies": "Les modifications enregistrées atteignent chaque app à son prochain démarrage. Une variable supprimée est alors retirée de chaque app. Rien n'est redémarré ici.",
+  "app_env_yours_applies": "Les modifications enregistrées atteignent chaque app à son prochain démarrage ou redémarrage. Une variable supprimée est alors retirée de chaque app. Rien n'est redémarré ici.",
   "app_env_name": "NOM",
   "app_env_value": "valeur",
   "app_env_value_of": "Valeur de {key}",
