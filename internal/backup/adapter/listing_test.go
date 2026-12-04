@@ -241,7 +241,7 @@ func TestADisabledEngineDoesNotServeItsCache(t *testing.T) {
 
 // A listing fetched while a write ran may or may not contain it, so it is not kept.
 func TestAListingFetchedAcrossAWriteIsNotKept(t *testing.T) {
-	var c listingCache
+	c := &listingCache{}
 	var fetches atomic.Int32
 	release := make(chan struct{})
 	fetch := func(context.Context) (map[string][]wireBackup, error) {
@@ -250,10 +250,11 @@ func TestAListingFetchedAcrossAWriteIsNotKept(t *testing.T) {
 		}
 		return map[string][]wireBackup{}, nil
 	}
+	c.fetch = fetch
 
 	done := make(chan struct{})
 	go func() {
-		_, _ = c.get(context.Background(), fetch)
+		_, _ = c.get(context.Background())
 		close(done)
 	}()
 	waitFor(t, func() bool { return fetches.Load() == 1 })
@@ -261,7 +262,7 @@ func TestAListingFetchedAcrossAWriteIsNotKept(t *testing.T) {
 	close(release)
 	<-done
 
-	if _, err := c.get(context.Background(), fetch); err != nil {
+	if _, err := c.get(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if n := fetches.Load(); n != 2 {
@@ -271,7 +272,7 @@ func TestAListingFetchedAcrossAWriteIsNotKept(t *testing.T) {
 
 // A caller that gives up stops waiting, and does not fail the fetch for the others.
 func TestAGivingUpReaderDoesNotCancelTheSharedFetch(t *testing.T) {
-	var c listingCache
+	c := &listingCache{}
 	release := make(chan struct{})
 	fetch := func(ctx context.Context) (map[string][]wireBackup, error) {
 		<-release
@@ -280,16 +281,17 @@ func TestAGivingUpReaderDoesNotCancelTheSharedFetch(t *testing.T) {
 		}
 		return map[string][]wireBackup{"app:x": nil}, nil
 	}
+	c.fetch = fetch
 	ctx, cancel := context.WithCancel(context.Background())
 	errc := make(chan error, 1)
-	go func() { _, err := c.get(ctx, fetch); errc <- err }()
+	go func() { _, err := c.get(ctx); errc <- err }()
 	time.Sleep(20 * time.Millisecond)
 	cancel()
 	if err := <-errc; !errors.Is(err, context.Canceled) {
 		t.Fatalf("the reader that gave up got %v, want context.Canceled", err)
 	}
 	close(release)
-	got, err := c.get(context.Background(), fetch)
+	got, err := c.get(context.Background())
 	if err != nil || got == nil {
 		t.Fatalf("the shared fetch failed with its first reader: %v, %v", got, err)
 	}
@@ -313,6 +315,136 @@ func TestConcurrentStatusCallsShareOneProbe(t *testing.T) {
 	wg.Wait()
 	if c := f.calls(); c["status"] != 1 {
 		t.Errorf("four concurrent Status calls probed %d times, want 1", c["status"])
+	}
+}
+
+// age makes the cached listing look fetched d ago.
+func (c *listingCache) age(d time.Duration) {
+	c.mu.Lock()
+	c.at = time.Now().Add(-d)
+	c.mu.Unlock()
+}
+
+// A listing past its TTL that no write has dropped is served at once, and a new one is
+// fetched behind it for the next reader.
+func TestAnOldListingIsServedWhileItIsReplaced(t *testing.T) {
+	f := newFakeEngine(t)
+	f.hold(twoSources)
+	ctx := context.Background()
+	if _, err := f.p.ListAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Changed behind Maison's back (a kopia UI on the same repository), and an hour on.
+	f.hold(`{}`)
+	f.p.listing.age(time.Hour)
+	f.set("delay", "0.3")
+
+	start := time.Now()
+	got, err := f.p.ListAll(ctx)
+	if err != nil || len(got["jellyfin"]) != 1 {
+		t.Fatalf("ListAll = %v, %v; want the listing it had", got, err)
+	}
+	if d := time.Since(start); d > 200*time.Millisecond {
+		t.Errorf("an old listing took %v to serve; it should not wait for the engine", d)
+	}
+	waitFor(t, func() bool {
+		got, _ := f.p.ListAll(ctx)
+		return len(got["jellyfin"]) == 0
+	})
+	if c := f.calls(); c["list-all"] != 2 {
+		t.Errorf("list-all ran %d times, want 2 (the first read and one behind the old listing)", c["list-all"])
+	}
+}
+
+// Past listingStaleMax the reader waits for a fresh listing, as before the cache.
+func TestATooOldListingIsNotServed(t *testing.T) {
+	f := newFakeEngine(t)
+	f.hold(twoSources)
+	ctx := context.Background()
+	if _, err := f.p.ListAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.hold(`{}`)
+	f.p.listing.age(listingStaleMax + time.Minute)
+	if got, _ := f.p.ListAll(ctx); len(got["jellyfin"]) != 0 {
+		t.Fatalf("ListAll = %v; a listing older than listingStaleMax was served", got)
+	}
+}
+
+// Once writes stop, the listing and the status are fetched again without anyone
+// asking — so the page opened after the nightly run is already warm — and a burst of
+// writes costs one refresh, not one each.
+func TestWritesSettleIntoOneRefresh(t *testing.T) {
+	old := settleDelay
+	settleDelay = 100 * time.Millisecond
+	t.Cleanup(func() { settleDelay = old })
+
+	f := newFakeEngine(t)
+	f.hold(twoSources)
+	ctx := context.Background()
+	for _, app := range []string{"a", "b", "c"} {
+		if _, err := f.p.Commit(ctx, app, "2026-12-01_030000", apps.SnapshotOpts{}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if c := f.calls(); c["list-all"] != 0 {
+		t.Fatalf("list-all ran %d times during the writes, want 0", c["list-all"])
+	}
+	waitFor(t, func() bool { c := f.calls(); return c["list-all"] == 1 && c["status"] == 1 })
+	time.Sleep(300 * time.Millisecond)
+	if c := f.calls(); c["list-all"] != 1 || c["status"] != 1 {
+		t.Errorf("after three writes: %v, want one list-all and one status", c)
+	}
+	// And it is what the next read is served.
+	if _, err := f.p.ListAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if c := f.calls(); c["list-all"] != 1 {
+		t.Errorf("the read after the refresh ran list-all again (%d)", c["list-all"])
+	}
+}
+
+// The page's status read answers from the last probe at once and probes behind it;
+// Status, which the detectors call, never answers older than statusTTL.
+func TestShownStatusServesTheLastProbe(t *testing.T) {
+	f := newFakeEngine(t)
+	ctx := context.Background()
+	if st := f.p.Status(ctx); !st.Connected {
+		t.Fatalf("Status = %+v", st)
+	}
+	f.p.mu.Lock()
+	f.p.statusAt = time.Now().Add(-time.Hour)
+	f.p.mu.Unlock()
+	f.set("delay", "0.3")
+
+	start := time.Now()
+	if st := f.p.ShownStatus(ctx); !st.Connected {
+		t.Fatalf("ShownStatus = %+v, want the last probe", st)
+	}
+	if d := time.Since(start); d > 200*time.Millisecond {
+		t.Errorf("ShownStatus took %v; it should not wait for a probe", d)
+	}
+	waitFor(t, func() bool { return f.calls()["status"] == 2 })
+
+	f.p.mu.Lock()
+	f.p.statusAt = time.Now().Add(-time.Hour)
+	f.p.mu.Unlock()
+	start = time.Now()
+	f.p.Status(ctx)
+	if d := time.Since(start); d < 250*time.Millisecond {
+		t.Errorf("Status answered in %v from an hour-old probe; it must probe", d)
+	}
+}
+
+// After Invalidate — a recovery, an approval — the page waits for a real probe.
+func TestShownStatusDoesNotServeAnInvalidatedProbe(t *testing.T) {
+	f := newFakeEngine(t)
+	ctx := context.Background()
+	f.p.Status(ctx)
+	f.p.Invalidate()
+	f.p.ShownStatus(ctx)
+	if c := f.calls(); c["status"] != 2 {
+		t.Errorf("status probed %d times, want 2 — the invalidated answer was served", c["status"])
 	}
 }
 

@@ -544,6 +544,10 @@ func New(cfg config.Config, uiFS fs.FS) http.Handler {
 		s.startDailyUpdateCheck(context.Background())
 	}
 
+	// The Backups page's caches, filled before anyone opens it: the engines' listings
+	// and statuses and the folder archives' sizes. See warmBackups.
+	go s.warmBackups()
+
 	// Last, because a pass reads the app registry, the engine set and the schedule.
 	// See detect.go for what it looks at and why the list is as short as it is.
 	go s.runDetectors(context.Background())

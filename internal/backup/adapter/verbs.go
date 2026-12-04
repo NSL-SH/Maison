@@ -139,13 +139,16 @@ func (p *Provider) listAll(ctx context.Context) (map[string][]wireBackup, error)
 	if !p.Approved() {
 		return nil, ErrNotApproved
 	}
-	return p.listing.get(ctx, func(ctx context.Context) (map[string][]wireBackup, error) {
-		var raw map[string][]wireBackup
-		if err := p.call(ctx, metaTimeout, nil, &raw, "list-all"); err != nil {
-			return nil, err
-		}
-		return raw, nil
-	})
+	return p.listing.get(ctx)
+}
+
+// fetchListAll asks the engine for its whole listing. The listing cache's fetch.
+func (p *Provider) fetchListAll(ctx context.Context) (map[string][]wireBackup, error) {
+	var raw map[string][]wireBackup
+	if err := p.call(ctx, metaTimeout, nil, &raw, "list-all"); err != nil {
+		return nil, err
+	}
+	return raw, nil
 }
 
 func sortBackups(b []apps.Backup) {
@@ -166,6 +169,8 @@ func (p *Provider) Materialize(ctx context.Context, app, stamp string, emit func
 	if err := p.mkdirForEngine(filepath.Dir(dst)); err != nil {
 		return err
 	}
+	// A size the Backups page measured while this ran is a size of half of it.
+	defer apps.ForgetArchiveSize(dst)
 	return p.call(ctx, unbounded, emit, nil,
 		"materialize", "--source-id="+appSource(app), "--stamp="+stamp, "--dest="+dst)
 }

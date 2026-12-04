@@ -78,6 +78,11 @@ type Provider struct {
 	// from. See listing.go.
 	listing listingCache
 
+	// writes counts write verbs running now, and settle is the refresh due once they
+	// stop. Under mu. See wrote.
+	writes int
+	settle *time.Timer
+
 	// secretMu serialises Recover, InitSecret and ChangeSecret. There is one candidate,
 	// one .initial and one .next file per engine directory, and two attempts racing
 	// would have one install or test the other's key.
@@ -98,7 +103,9 @@ var ErrNotApproved = errors.New("this backup engine is not enabled — enable it
 // New builds a provider from a descriptor. It performs no I/O: a provider is
 // constructed at boot, including on a box whose engine container is not running.
 func New(cfg config.Config, d Descriptor) *Provider {
-	return &Provider{cfg: cfg, desc: d, runner: engine.New(cfg)}
+	p := &Provider{cfg: cfg, desc: d, runner: engine.New(cfg)}
+	p.listing.fetch = p.fetchListAll
+	return p
 }
 
 // NewGated is New for an engine that runs only while approved() says so.
@@ -120,6 +127,60 @@ func (p *Provider) Descriptor() Descriptor { return p.desc }
 func (p *Provider) Approved() bool { return p.approved == nil || p.approved() }
 
 func (p *Provider) ID() string { return p.desc.EngineID }
+
+// --- writes and the refresh after them -----------------------------------------
+
+// settleDelay is how long after the last write verb the listing and status are
+// fetched again. Long enough that the nightly run's one-app-after-another commits are
+// one burst and cost one refresh, not one each.
+var settleDelay = 20 * time.Second
+
+// writing marks a write verb starting: the listing is dropped (one read while it runs
+// must not outlive it) and no refresh fires until it is over.
+func (p *Provider) writing() {
+	p.listing.invalidate()
+	p.mu.Lock()
+	p.writes++
+	if p.settle != nil {
+		p.settle.Stop()
+	}
+	p.mu.Unlock()
+}
+
+// wrote marks a write verb over, whatever it returned — a failed write may still have
+// written. The listing is dropped again, so what it wrote is in the next read, and
+// once no write has run for settleDelay both the listing and the status are fetched
+// behind the scenes. The owner who opens the page after a backup then finds them
+// warm instead of waiting on the repository. See listing.go.
+func (p *Provider) wrote() {
+	p.listing.invalidate()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.writes--
+	if p.writes > 0 {
+		return
+	}
+	if p.settle == nil {
+		p.settle = time.AfterFunc(settleDelay, p.refresh)
+	} else {
+		p.settle.Reset(settleDelay)
+	}
+}
+
+// refresh fetches the listing and the status in the background. Nothing waits on it.
+func (p *Provider) refresh() {
+	if !p.Approved() {
+		return
+	}
+	p.mu.Lock()
+	busy := p.writes > 0
+	p.mu.Unlock()
+	if busy {
+		return // the write still running schedules its own when it ends
+	}
+	p.listing.refresh()
+	go p.refreshStatus()
+}
 
 // dir is the engine's own directory, which the host side owns and Maison only reads.
 // The path is container-side, and the engine container mounts the data root at the same
@@ -218,17 +279,48 @@ func (p *Provider) Status(ctx context.Context) apps.EngineStatus {
 			NeedsApproval: true,
 		}
 	}
-	if st, ok := p.cachedStatus(); ok {
+	if st, fresh, _ := p.cachedStatus(); fresh {
 		return st
 	}
+	return p.probeShared(ctx)
+}
+
+// ShownStatus is Status for a page: the last probed status at once if there is one no
+// older than statusStaleMax, with a new probe started behind it when it is past
+// statusTTL; a probe like Status's otherwise.
+//
+// Only for what a person is shown. The detectors that raise "backup storage
+// unreachable" and the choice of engine keep calling Status, which never answers
+// older than statusTTL: an incident a probe behind would raise is one detector pass
+// late, and that is not a page's trade to make for them.
+func (p *Provider) ShownStatus(ctx context.Context) apps.EngineStatus {
+	if !p.Approved() {
+		return p.Status(ctx) // answered from files, never cached
+	}
+	if st, fresh, ok := p.cachedStatus(); ok {
+		if !fresh {
+			go p.refreshStatus()
+		}
+		return st
+	}
+	return p.probeShared(ctx)
+}
+
+// probeShared probes, once for everyone asking at the same time.
+func (p *Provider) probeShared(ctx context.Context) apps.EngineStatus {
 	// One probe at a time. A caller that waited here re-checks first: the probe it
 	// waited behind has usually just answered for it.
 	p.probeMu.Lock()
 	defer p.probeMu.Unlock()
-	if st, ok := p.cachedStatus(); ok {
+	if st, fresh, _ := p.cachedStatus(); fresh {
 		return st
 	}
+	return p.probeAndStore(ctx)
+}
 
+// probeAndStore probes and caches the answer, unless Invalidate ran meanwhile. p.probeMu
+// must be held.
+func (p *Provider) probeAndStore(ctx context.Context) apps.EngineStatus {
 	p.mu.Lock()
 	gen := p.statusGen
 	p.mu.Unlock()
@@ -246,16 +338,43 @@ func (p *Provider) Status(ctx context.Context) apps.EngineStatus {
 	return st
 }
 
-// statusTTL is how long a probed status is reused.
+// refreshStatus probes in the background, unless a probe is already running — whoever
+// runs it stores the same answer.
+func (p *Provider) refreshStatus() {
+	if !p.probeMu.TryLock() {
+		return
+	}
+	defer p.probeMu.Unlock()
+	if _, fresh, _ := p.cachedStatus(); fresh {
+		return
+	}
+	p.probeAndStore(context.Background())
+}
+
+// statusTTL is how long a probed status is served without probing again behind it.
 const statusTTL = 30 * time.Second
 
-func (p *Provider) cachedStatus() (apps.EngineStatus, bool) {
+// statusStaleMax is how old a probed status ShownStatus still serves while a new probe
+// runs. The status a page shows comes from Maison's last probe — at start, after every
+// backup run (wrote), at each detector pass, or the last time the page was open — and
+// a change Maison did not cause (the storage going away) shows on the next load rather
+// than holding every load for the probe's repository open. Changes Maison does cause
+// call Invalidate, which empties the cache, so those are never served stale.
+const statusStaleMax = 24 * time.Hour
+
+// cachedStatus returns the cached status if there is one young enough to serve, and
+// whether it is fresh — younger than statusTTL.
+func (p *Provider) cachedStatus() (st apps.EngineStatus, fresh, ok bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if !p.statusAt.IsZero() && time.Since(p.statusAt) < statusTTL {
-		return p.status, true
+	if p.statusAt.IsZero() {
+		return apps.EngineStatus{}, false, false
 	}
-	return apps.EngineStatus{}, false
+	age := time.Since(p.statusAt)
+	if age >= statusStaleMax {
+		return apps.EngineStatus{}, false, false
+	}
+	return p.status, age < statusTTL, true
 }
 
 // Invalidate drops the cached status, so the next Status asks the engine again.

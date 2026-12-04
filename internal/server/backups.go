@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"sync"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/shirou/gopsutil/v4/disk"
@@ -165,7 +167,7 @@ func (s *Server) engineDisplay(ctx context.Context, id string) (name string, off
 	if !ok {
 		return "", false
 	}
-	return p.Status(ctx).Label, p.Caps().Offsite
+	return shownStatus(ctx, p).Label, p.Caps().Offsite
 }
 
 // handleGlobalBackups is the Backups settings page: one entry per engine, each with
@@ -174,29 +176,7 @@ func (s *Server) engineDisplay(ctx context.Context, id string) (name string, off
 // disk", and it is opened by hand.
 func (s *Server) handleGlobalBackups(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{}
-
-	engines := []engineBackups{}
-	if s.engines != nil {
-		for _, id := range s.engines.IDs() {
-			eb := engineBackups{Engine: id, Apps: []apps.AppBackups{}}
-			eb.Name, eb.Offsite = s.engineDisplay(r.Context(), id)
-			if list := s.engines.ListAllIn(r.Context(), id, s.cfg.BackupsDir(), s.cfg.AppsDir()); list != nil {
-				eb.Apps = list
-			}
-			for _, g := range eb.Apps {
-				eb.Total += g.Total
-			}
-			// A backup that exists only in a repository takes no space here, and adding
-			// its size to a figure printed next to "free" would describe a disk that does
-			// not exist.
-			if id == apps.EngineLocal {
-				eb.Used = eb.Total
-			}
-			eb.UserData = s.userDataViewIn(r.Context(), id)
-			engines = append(engines, eb)
-		}
-	}
-	out["engines"] = engines
+	out["engines"] = s.globalBackups(r.Context())
 
 	// Free space is part of this page rather than a separate call: deciding whether
 	// to delete a backup is deciding against the space it frees.
@@ -205,6 +185,76 @@ func (s *Server) handleGlobalBackups(w http.ResponseWriter, r *http.Request) {
 		out["total"] = u.Total
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// globalBackups reads every engine's entry of the Backups page.
+//
+// Side by side, and each entry's three reads side by side too: they are independent
+// questions to independent places — a tree walk of the data disk, a status probe and a
+// listing of a remote repository — and asked one after another the page waited for
+// their sum. Measured on holyhorse (2026-12-04) that was a cold folder walk (1.3 s)
+// followed by a kopia list-all (3.2 s); now it is the slower of the two. The order of
+// the result is the set's, whatever finishes first.
+func (s *Server) globalBackups(ctx context.Context) []engineBackups {
+	if s.engines == nil {
+		return []engineBackups{}
+	}
+	ids := s.engines.IDs()
+	engines := make([]engineBackups, len(ids))
+	var wg sync.WaitGroup
+	for i, id := range ids {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			engines[i] = s.engineBackupsOf(ctx, id)
+		}()
+	}
+	wg.Wait()
+	return engines
+}
+
+// engineBackupsOf is one engine's entry of the Backups page.
+func (s *Server) engineBackupsOf(ctx context.Context, id string) engineBackups {
+	eb := engineBackups{Engine: id, Apps: []apps.AppBackups{}}
+	var list []apps.AppBackups
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() { defer wg.Done(); eb.Name, eb.Offsite = s.engineDisplay(ctx, id) }()
+	go func() {
+		defer wg.Done()
+		list = s.engines.ListAllIn(ctx, id, s.cfg.BackupsDir(), s.cfg.AppsDir())
+	}()
+	go func() { defer wg.Done(); eb.UserData = s.userDataViewIn(ctx, id) }()
+	wg.Wait()
+
+	if list != nil {
+		eb.Apps = list
+	}
+	for _, g := range eb.Apps {
+		eb.Total += g.Total
+	}
+	// A backup that exists only in a repository takes no space here, and adding
+	// its size to a figure printed next to "free" would describe a disk that does
+	// not exist.
+	if id == apps.EngineLocal {
+		eb.Used = eb.Total
+	}
+	return eb
+}
+
+// warmBackups reads the Backups page once, in the background, and throws the answer
+// away: what it leaves behind is every cache the page reads through — each engine's
+// listing and status, and the size of every folder archive — so the first owner to
+// open the page after Maison starts does not wait for the repository or the disk.
+// Called at start and whenever an engine is added or enabled. Costs what one page load
+// costs, once.
+func (s *Server) warmBackups() {
+	if s.engines == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	s.globalBackups(ctx)
 }
 
 // userDataView is the "your files" card: the set's snapshots, whether the box can do

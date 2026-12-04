@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yundera/maison/internal/exclude"
@@ -192,7 +193,7 @@ func Measure(backupsDir string, list []Backup) []Backup {
 		if list[i].Tier == TierRemote {
 			continue
 		}
-		list[i].Size = dirSize(filepath.Join(backupsDir, list[i].App, list[i].Name))
+		list[i].Size = archiveSize(filepath.Join(backupsDir, list[i].App, list[i].Name))
 	}
 	return list
 }
@@ -530,6 +531,61 @@ func measureDir(dir string, skip *exclude.Set) (kept, skipped int64) {
 	})
 	return kept, skipped
 }
+
+// archiveSize is dirSize for a folder archive, remembered.
+//
+// A folder archive does not change once it is written, and walking every one of them
+// on every load of the Backups page was the page's cost on a disk whose cache had gone
+// cold: 1.3 s for 5,500 files on holyhorse (2026-12-04), 0.06 s warm — and a box with a
+// media library archived under an uninstalled app has far more. So a walk's answer is
+// kept for as long as the folder's own modification time does not move.
+//
+// The one folder that does change under its final name is one being materialized from
+// a remote engine (adapter Materialize writes straight to it). Two guards keep a size
+// taken halfway through from being kept: a folder modified in the last
+// archiveSizeSettle is walked every time and never remembered, and Materialize
+// forgets its destination when it returns (ForgetArchiveSize).
+func archiveSize(dir string) int64 {
+	fi, err := os.Stat(dir)
+	if err != nil {
+		return 0
+	}
+	sizes.Lock()
+	m, ok := sizes.m[dir]
+	sizes.Unlock()
+	if ok && m.mtime.Equal(fi.ModTime()) {
+		return m.size
+	}
+	n := dirSize(dir)
+	if time.Since(fi.ModTime()) >= archiveSizeSettle {
+		sizes.Lock()
+		sizes.m[dir] = sizeMemo{mtime: fi.ModTime(), size: n}
+		sizes.Unlock()
+	}
+	return n
+}
+
+// archiveSizeSettle is how long a folder archive goes unmodified before its size is
+// remembered. See archiveSize.
+const archiveSizeSettle = 10 * time.Minute
+
+// ForgetArchiveSize drops what archiveSize remembers about dir, for a writer that has
+// just written into an archive under its final name.
+func ForgetArchiveSize(dir string) {
+	sizes.Lock()
+	delete(sizes.m, filepath.Clean(dir))
+	sizes.Unlock()
+}
+
+type sizeMemo struct {
+	mtime time.Time
+	size  int64
+}
+
+var sizes = struct {
+	sync.Mutex
+	m map[string]sizeMemo
+}{m: map[string]sizeMemo{}}
 
 func dirSize(dir string) int64 {
 	var total int64

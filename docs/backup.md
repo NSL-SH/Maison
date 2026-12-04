@@ -203,9 +203,38 @@ verb is a `docker exec` plus a kopia process opening the repository over the net
 repository changes only through the adapter: every verb not on its read-only list
 (`readOnlyVerbs`) drops the listing before and after it runs, so a backup that just
 finished is on the next read, and a listing fetched across a write is never kept. A
-five-minute expiry covers the one change Maison does not make — another client writing
-to the same repository. A failed read is not cached. The status probe is single-flight
-for the same reason: the page asks for status and the list together.
+failed read is not cached. The status probe is single-flight for the same reason: the
+page asks for status and the list together.
+
+**The page does not wait on the repository at all once Maison has read it once.** A
+listing no write has dropped can only be out of date through a change Maison did not
+make — another client (a kopia UI, a second box) writing to the same repository. Past
+five minutes such a listing is still served at once, and a new one is fetched behind it,
+so that change shows on the next load; past a day the reader waits, as before. The
+listing is warm because Maison reads the whole page once when it starts and whenever an
+engine is added or enabled (`warmBackups`), and the provider fetches the listing and the
+status again 20 s after the last write of a burst (`Provider.wrote`) — the nightly run
+leaves the page warm for the morning. The page's status read works the same way
+(`ShownStatus`); everything that *decides* on the status — the detectors raising
+"backup storage unreachable", the choice of engine, the recovery routes — calls
+`Status`, which never answers older than 30 s, and an `Invalidate` (recovery, approval)
+empties both.
+
+The rest of the page's cost went the same way. `/api/backups` reads every engine side by
+side, and within an engine its status, listing and "your files" card side by side
+(`globalBackups`), so the page waits for the slowest read rather than their sum. A folder
+archive's size is remembered against the folder's own modification time
+(`apps.archiveSize`): an archive does not change once written, and walking all of them on
+a cold disk cache cost 1.3 s on holyhorse. A folder modified in the last ten minutes is
+walked every time, and `Materialize` — the one writer that fills a folder under its final
+name — forgets its destination when it returns.
+
+**Why not cache in the engine instead.** The adapter is a command run per call (`docker
+exec … maison-engine <verb>`); no process lives between two verbs to hold anything in
+memory, and kopia's own cache already sits on the data disk
+(`KOPIA_CACHE_DIRECTORY=…/engine/cache`), so what remains of a cold `list-all` (2.5–3 s) is
+kopia opening the repository. Keeping it open would take a resident kopia server inside
+the engine, and its cache would still need the write tracking only Maison has.
 
 ### What the registry owns, and what a provider owns
 

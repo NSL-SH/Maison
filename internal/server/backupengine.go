@@ -94,6 +94,24 @@ var (
 	_ statusInvalidator            = (*adapter.Provider)(nil)
 )
 
+// shownStatuser is an engine that can answer a page from its last probe while it probes
+// again behind it. See adapter.Provider.ShownStatus.
+type shownStatuser interface {
+	ShownStatus(context.Context) apps.EngineStatus
+}
+
+var _ shownStatuser = (*adapter.Provider)(nil)
+
+// shownStatus is the engine's status as a page shows it: the last probe at once where
+// the engine keeps one, Status otherwise. Only for what a person is shown — anything
+// that decides (detectors, the engine choice, the recovery routes) calls Status.
+func shownStatus(ctx context.Context, p apps.Provider) apps.EngineStatus {
+	if s, ok := p.(shownStatuser); ok {
+		return s.ShownStatus(ctx)
+	}
+	return p.Status(ctx)
+}
+
 // statusInvalidator is an engine whose Status is cached and can be told to forget it.
 // Asked for by the recovery route, which has to know the engine's state NOW rather than
 // thirty seconds ago — see handleRecoverEngine.
@@ -404,7 +422,7 @@ func (s *Server) handleBackupStatus(w http.ResponseWriter, r *http.Request) {
 		// Every engine is asked the same question. The local engine answers that it is
 		// connected because it is the data disk, so it needs no special case — which is
 		// what stops a second engine having to be added to a branch here.
-		st := p.Status(r.Context())
+		st := shownStatus(r.Context(), p)
 		info.Connected, info.Detail, info.Name = st.Connected, st.Detail, st.Label
 		info.NeedsRecovery, info.RecoveryHelpURL = st.NeedsRecovery, st.RecoveryHelpURL
 		info.SetupURL, info.StorageURL = st.SetupURL, st.StorageURL

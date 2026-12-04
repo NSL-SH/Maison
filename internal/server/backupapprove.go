@@ -115,6 +115,7 @@ func (s *Server) rescanEngines() {
 	if s.backupSched != nil {
 		s.backupSched.Reload()
 	}
+	go s.warmBackups() // a new engine: its listing and status, before anyone asks
 }
 
 // errEngineNotFound is an approval for an engine the box does not have.
@@ -215,6 +216,9 @@ func (s *Server) afterApprovalChange(p apps.Provider, id string) {
 	}
 	if s.incidents != nil && engineApproved(p) {
 		s.incidents.Resolve(incident.KindBackupApproval + ":" + id)
+	}
+	if engineApproved(p) {
+		go s.warmBackups() // enabled: its listing and status, before the page asks
 	}
 }
 
