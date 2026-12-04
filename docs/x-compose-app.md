@@ -467,7 +467,7 @@ x-compose-app:
 | `cost` | a **Paid** / **Free + paid options** badge, and a row on the app page | stated in the install dialog | — |
 | `accounts` | a badge per provider, and a linked row on the app page | stated in the install dialog | — |
 | `inputs` | — | asked in the install dialog, which can be skipped | a required input still empty makes the tile show **Setup needed** and open a form instead of the app; the tile menu offers **Set up…** at any time |
-| `audience: technical` | hidden, the way an app this box cannot run is (greyed under *Show all*, found by searching) unless **Settings › App stores › Show technical apps** is on | as usual | — |
+| `audience: technical` | hidden unless **Settings › App stores › Show technical apps** is on — from search results too: a search only counts the technical apps that match, and *Show them* lists them for that visit | as usual | — |
 
 **`cost` and `accounts` are information only.** They never hide an app or gate an install: someone
 who already holds a Plex Pass or a Foundry licence must be able to install as easily as anyone. `freemium`
@@ -494,6 +494,13 @@ app that mounts a broad slice of `/DATA` — a file browser, a media player — 
 switch is a preference of the person using the box (`show_technical_apps` in `/api/settings`),
 box-wide while a box has one account. It only changes what the store lists: an installed technical app
 stays on the dashboard.
+
+Hiding it differs from hiding an app this box cannot run. That one is a fact about the box, so a
+search finds it, greyed, with the reason. A technical app is about who it is for, so a search does
+not list it: the end of the results says how many technical apps also match, with **Show them**
+(this visit only, the setting is untouched). Below that, every search ends with **Add an app store**,
+the way to apps no configured store carries. A search that matches nothing shows the same two lines
+as its answer.
 
 None of these raises `schema_version`: an older build ignores them and lists and installs the app as it
 always did. `x-casaos` has no equivalent keys.

@@ -109,14 +109,28 @@
       return true
     })
   })
-  /** Left out of the default browse: an app this box cannot run, or a technical
-   *  app the operator has not asked to see. Each comes back when its switch in
-   *  Settings › App stores is on, and always in search results, greyed. */
-  const hidden = (a: StoreApp) =>
-    (isHidden(a.compat) && !$settings.show_unsupported_apps) || hiddenByAudience(a, $settings.show_technical_apps)
-  const filtered = $derived(search.trim() ? matching : matching.filter((a) => !hidden(a)))
-  /** How many apps the current filter leaves out. */
+  // The two reasons an app is left out of the browse are different, and a search
+  // treats them differently:
+  //  - an app this box cannot run is a fact about the box. A search finds it,
+  //    greyed, with the reason (the minecraft case above).
+  //  - a technical app is about who it is for. Searching does not bring it back:
+  //    a non-technical owner typing "terminal" should not be handed a root shell.
+  //    The search footer says how many technical apps also match and shows them
+  //    for this visit (revealTechnical), without changing the box setting.
+  // Each comes back for good when its switch in Settings › App stores is on.
+  let revealTechnical = $state(false)
+  const unsupported = (a: StoreApp) => isHidden(a.compat) && !$settings.show_unsupported_apps
+  const technicalHidden = (a: StoreApp) => hiddenByAudience(a, $settings.show_technical_apps || revealTechnical)
+  const hidden = (a: StoreApp) => unsupported(a) || technicalHidden(a)
+  const searching = $derived(search.trim() !== '')
+  const filtered = $derived(matching.filter((a) => !(searching ? technicalHidden(a) : hidden(a))))
+  /** How many apps the current filter leaves out of the browse. */
   const hiddenCount = $derived(matching.filter(hidden).length)
+  /** Technical apps matching the search but not shown: counted once per app,
+   *  however many stores carry it. */
+  const technicalMatches = $derived(
+    searching ? new Set(matching.filter(technicalHidden).map((a) => a.id.toLowerCase())).size : 0,
+  )
 
   // The browse, grouped by store rather than merged. Stores are never folded into
   // one another: an app shipped by two of them appears under each, with that
@@ -244,6 +258,30 @@
             </div>
           </section>
         {/each}
+
+        <!-- The end of a search is never a dead end. Technical apps that also
+             match are counted, not named, and shown on request; past them, the
+             way to more apps is another store. Quiet under results, prominent
+             when there are none. -->
+        {#if searching}
+          <div class="search-end" class:none={groups.length === 0}>
+            {#if groups.length === 0}
+              <p class="none-title">{$t('store_search_none', { q: search.trim() })}</p>
+            {/if}
+            {#if technicalMatches > 0}
+              <p>
+                {$t(technicalMatches === 1 ? 'store_search_technical_one' : 'store_search_technical_other', {
+                  n: String(technicalMatches),
+                })}
+                <button class="link" onclick={() => (revealTechnical = true)}>{$t('store_search_technical_show')}</button>
+              </p>
+            {/if}
+            <p>
+              {$t('store_search_more')}
+              <button class="link" onclick={() => openSettings('store')}>{$t('store_search_add_store')} →</button>
+            </p>
+          </div>
+        {/if}
       {/if}
     </div>
   </div>
@@ -266,7 +304,7 @@
 {#snippet card(app: StoreApp)}
   <div
     class="app-item"
-    class:unsupported={hidden(app)}
+    class:unsupported={unsupported(app)}
     onclick={() => openStoreApp(refOf(app))}
     role="presentation"
   >
@@ -603,6 +641,40 @@
     white-space: nowrap;
   }
   .hidden-link:hover {
+    text-decoration: underline;
+  }
+  .search-end {
+    margin: 0.5rem 0 1rem;
+    padding-top: 1rem;
+    border-top: 1px solid hsl(0, 0%, 92%);
+    font-size: 0.85rem;
+    color: var(--text-subtle);
+  }
+  .search-end p {
+    margin: 0 0 0.4rem;
+  }
+  /* Nothing matched: the footer is the whole answer, so it is centred and
+     larger, with no rule above results that are not there. */
+  .search-end.none {
+    border-top: none;
+    padding-top: 3rem;
+    text-align: center;
+    font-size: 0.95rem;
+  }
+  .search-end .none-title {
+    margin-bottom: 0.9rem;
+    font-size: 1.05rem;
+    color: #29343d;
+  }
+  .search-end .link {
+    border: none;
+    background: none;
+    padding: 0;
+    font: inherit;
+    color: var(--primary);
+    cursor: pointer;
+  }
+  .search-end .link:hover {
     text-decoration: underline;
   }
   /* Category left, badges right. Both may shrink: a badge is store data of any
