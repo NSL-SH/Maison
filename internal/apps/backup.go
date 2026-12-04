@@ -213,18 +213,58 @@ func (r *Registry) exclusionsFor(id string) (*exclude.Set, []error) {
 // BackupSkipped reports whether app `id` declared x-compose-app `backup.skip` — that
 // there is nothing in its folder worth backing up.
 //
-// Read from the compose on every call, for the same reason exclusionsFor is: the
-// declaration moves when a store update lands or an operator edits the override, and
-// every caller is a cold path (once per nightly run, once per backup, once per
-// estimate) rather than anything that would want a cache.
+// The declaration moves when a store update lands or an operator edits the override,
+// so the answer is remembered only against the stat of the two files it is read
+// from (docker-compose.yml and its override): any write to either — a store update,
+// an install, an edit by hand — changes a modification time or a size, and the next
+// call parses again. A file that appears or disappears changes the stat too.
+//
+// Remembered because one caller is not a cold path: the scheduler's Targets, which the
+// Backups settings page asks for on every load, calls this once per app folder.
+// Parsing every app's compose for it was 60–110 ms of CPU per load on holyhorse
+// (2026-12-04, 21 apps), and with the box's three cores four times oversubscribed that
+// stretched the page's status request to 0.4–1.4 s.
 //
 // Deliberately NOT routed through lifecycleOf's remembered cache. That cache exists to
 // keep answering for a stopped *unmanaged* stack, whose compose is only reachable
 // through the working directory Docker reports; a skipped app is by definition one
 // with a folder under AppsDir, which metaFor reads directly.
 func (r *Registry) BackupSkipped(id string) bool {
+	dir := filepath.Join(r.cfg.AppsDir(), id)
+	key := skipKey{
+		base: statOf(filepath.Join(dir, "docker-compose.yml")),
+		over: statOf(filepath.Join(dir, "docker-compose.override.yml")),
+	}
+	if m, ok := r.skips.Load(id); ok && m.(skipMemo).key == key {
+		return m.(skipMemo).skip
+	}
 	ca := r.metaFor(id, "")
-	return ca != nil && ca.Backup.Skip
+	skip := ca != nil && ca.Backup.Skip
+	r.skips.Store(id, skipMemo{key: key, skip: skip})
+	return skip
+}
+
+// skipMemo is one remembered BackupSkipped answer and the file stats it was read at.
+type skipMemo struct {
+	key  skipKey
+	skip bool
+}
+
+type skipKey struct{ base, over fileStat }
+
+// fileStat is what tells a rewritten file from an unchanged one without reading it.
+// The zero value is a file that is not there.
+type fileStat struct {
+	mtime int64 // UnixNano
+	size  int64
+}
+
+func statOf(path string) fileStat {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return fileStat{}
+	}
+	return fileStat{mtime: fi.ModTime().UnixNano(), size: fi.Size()}
 }
 
 // ownsBackupsDir reports whether app `id`'s folder CONTAINS the local archive tree,

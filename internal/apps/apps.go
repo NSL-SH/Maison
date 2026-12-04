@@ -236,6 +236,10 @@ type Registry struct {
 	uninstalls map[string]*UninstallState // app id -> live uninstall progress
 	backups    map[string]*BackupState    // app id -> live backup/restore progress
 	updating   map[string]bool            // app id -> an update holds it (ReserveUpdate)
+
+	// skips remembers BackupSkipped's answer per app id, against its compose files'
+	// stat (skipMemo). See BackupSkipped.
+	skips sync.Map
 }
 
 // workingDirTimeout bounds the container lookup that locates an unmanaged stack's

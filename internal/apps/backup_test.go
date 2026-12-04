@@ -778,3 +778,43 @@ func TestRestoreAndUninstallRefuseTheAppHoldingTheArchives(t *testing.T) {
 		t.Error("the archive was disturbed by a refused operation")
 	}
 }
+
+// BackupSkipped is asked on every load of the Backups page, once per app, so its
+// answer is remembered — but only until either compose file is written, because that
+// is how the declaration moves (a store update, an edit to the override).
+func TestBackupSkippedFollowsTheComposeFiles(t *testing.T) {
+	r, appsDir, _ := newTestRegistry(t)
+	dir := seedSkipped(t, appsDir, "kopia")
+	if !r.BackupSkipped("kopia") {
+		t.Fatal("a declared skip was not seen")
+	}
+	if !r.BackupSkipped("kopia") {
+		t.Fatal("the remembered answer changed with nothing written")
+	}
+
+	// A store update drops the declaration.
+	plain := "services: {}\nx-compose-app:\n  schema_version: 2\n"
+	if err := os.WriteFile(filepath.Join(dir, "docker-compose.yml"), []byte(plain), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if r.BackupSkipped("kopia") {
+		t.Error("the declaration was removed from the compose and the app is still skipped")
+	}
+
+	// An override adds it back.
+	over := "x-compose-app:\n  backup:\n    skip: true\n"
+	if err := os.WriteFile(filepath.Join(dir, "docker-compose.override.yml"), []byte(over), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !r.BackupSkipped("kopia") {
+		t.Error("an override declaring the skip was not seen")
+	}
+
+	// And removing the override takes it away again.
+	if err := os.Remove(filepath.Join(dir, "docker-compose.override.yml")); err != nil {
+		t.Fatal(err)
+	}
+	if r.BackupSkipped("kopia") {
+		t.Error("the override declaring the skip was removed and the app is still skipped")
+	}
+}
