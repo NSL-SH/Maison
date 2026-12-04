@@ -82,11 +82,16 @@ func (p *Provider) List(ctx context.Context, app string) ([]apps.Backup, error) 
 	return p.listSource(ctx, appSource(app), app)
 }
 
+// listSource answers one source's backups from the cached whole listing rather than a
+// `list --source-id` of its own. Both verbs drop the same snapshots (an unfinished
+// first pass, one with no stamp), so the rows are the same; what differs is that this
+// costs nothing when the listing is warm. See listing.go.
 func (p *Provider) listSource(ctx context.Context, sourceID, app string) ([]apps.Backup, error) {
-	var raw []wireBackup
-	if err := p.call(ctx, metaTimeout, nil, &raw, "list", "--source-id="+sourceID); err != nil {
+	all, err := p.listAll(ctx)
+	if err != nil {
 		return nil, err
 	}
+	raw := all[sourceID]
 	out := make([]apps.Backup, 0, len(raw))
 	for _, wb := range raw {
 		if b, ok := wb.backup(app, p.ID()); ok {
@@ -101,10 +106,11 @@ func (p *Provider) listSource(ctx context.Context, sourceID, app string) ([]apps
 //
 // The user-data set is dropped here: it is a source, not an app, and it has no tile, no
 // folder and no per-app page for the global list to link it to. It is reached through
-// ListUserData instead.
+// ListUserData instead — which answers from the same cached listing, so the Backups
+// page's "your files" card no longer costs a second repository open.
 func (p *Provider) ListAll(ctx context.Context) (map[string][]apps.Backup, error) {
-	var raw map[string][]wireBackup
-	if err := p.call(ctx, metaTimeout, nil, &raw, "list-all"); err != nil {
+	raw, err := p.listAll(ctx)
+	if err != nil {
 		return nil, err
 	}
 	out := map[string][]apps.Backup{}
@@ -123,6 +129,23 @@ func (p *Provider) ListAll(ctx context.Context) (map[string][]apps.Backup, error
 		sortBackups(out[app])
 	}
 	return out, nil
+}
+
+// listAll is the engine's whole listing by source id, through the cache. The slices
+// belong to the cache: callers convert them, never modify them.
+func (p *Provider) listAll(ctx context.Context) (map[string][]wireBackup, error) {
+	// Checked here as well as in callRaw: a cached listing must not be served for an
+	// engine the owner has since disabled.
+	if !p.Approved() {
+		return nil, ErrNotApproved
+	}
+	return p.listing.get(ctx, func(ctx context.Context) (map[string][]wireBackup, error) {
+		var raw map[string][]wireBackup
+		if err := p.call(ctx, metaTimeout, nil, &raw, "list-all"); err != nil {
+			return nil, err
+		}
+		return raw, nil
+	})
 }
 
 func sortBackups(b []apps.Backup) {

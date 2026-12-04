@@ -211,10 +211,11 @@ func (s *Set) List(ctx context.Context, app string) []apps.Backup {
 // merged list. It exists for the same reason ListAllIn does: a group belongs to an
 // engine, and so does the operation its rows start.
 //
-// It is the *live* per-app read, and the one to reach for when a backup that has just
-// finished has to be in the answer — the per-app Backups tab, through List. The store's
-// install picker used to read through it too and no longer does: there the per-app shape
-// costs a subprocess per engine on a click, which is what ListForInstall exists to stop.
+// It is the per-app read to reach for when a backup that has just finished has to be in
+// the answer — the per-app Backups tab, through List. An adapter engine answers it from
+// its cached whole listing, which every write verb drops, so "just finished" still holds
+// (adapter/listing.go). The store's install picker reads ListForInstall instead, whose
+// own cache keeps a last good listing when an engine fails.
 //
 // An unknown engine lists nothing rather than erroring, which is the same answer the
 // engines that cannot be reached give.

@@ -45,6 +45,14 @@ func (p *Provider) callRaw(ctx context.Context, timeout time.Duration, emit func
 	if !p.Approved() {
 		return nil, ErrNotApproved
 	}
+	// A verb that can change what the repository holds drops the cached listing both
+	// before it runs and after it returns — whatever it returned, since a failed write
+	// may still have written. Before: a listing read while it runs must not outlive it.
+	// After: what it wrote must be in the next read. See listing.go.
+	if !readOnlyVerbs[verb] {
+		p.listing.invalidate()
+		defer p.listing.invalidate()
+	}
 	full := append([]string{verb}, args...)
 	full = append(full, "--repo-dir="+p.dir())
 

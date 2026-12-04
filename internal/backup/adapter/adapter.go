@@ -64,7 +64,19 @@ type Provider struct {
 	mu       sync.Mutex
 	status   apps.EngineStatus
 	statusAt time.Time
-	caps     *apps.Caps
+	// statusGen is bumped by Invalidate, so a probe that was already running when the
+	// status changed does not store its pre-change answer over the invalidation.
+	statusGen uint64
+	caps      *apps.Caps
+
+	// probeMu makes the status probe single-flight: the settings page asks for the
+	// status and the archive list together, and both used to probe at once — two
+	// kopia processes opening the repository for one answer.
+	probeMu sync.Mutex
+
+	// listing is the cached `list-all` every read of this engine's backups answers
+	// from. See listing.go.
+	listing listingCache
 
 	// secretMu serialises Recover, InitSecret and ChangeSecret. There is one candidate,
 	// one .initial and one .next file per engine directory, and two attempts racing
@@ -206,19 +218,44 @@ func (p *Provider) Status(ctx context.Context) apps.EngineStatus {
 			NeedsApproval: true,
 		}
 	}
+	if st, ok := p.cachedStatus(); ok {
+		return st
+	}
+	// One probe at a time. A caller that waited here re-checks first: the probe it
+	// waited behind has usually just answered for it.
+	p.probeMu.Lock()
+	defer p.probeMu.Unlock()
+	if st, ok := p.cachedStatus(); ok {
+		return st
+	}
+
 	p.mu.Lock()
-	if time.Since(p.statusAt) < 30*time.Second {
-		defer p.mu.Unlock()
-		return p.status
+	gen := p.statusGen
+	p.mu.Unlock()
+
+	// Not on the caller's context: its answer is cached and handed to everyone who
+	// waited behind it, so a page closed mid-probe must not leave "cancelled" as the
+	// engine's status for the next thirty seconds. statusTimeout bounds it.
+	st := p.probe(context.WithoutCancel(ctx))
+
+	p.mu.Lock()
+	if gen == p.statusGen {
+		p.status, p.statusAt = st, time.Now()
 	}
 	p.mu.Unlock()
-
-	st := p.probe(ctx)
-
-	p.mu.Lock()
-	p.status, p.statusAt = st, time.Now()
-	p.mu.Unlock()
 	return st
+}
+
+// statusTTL is how long a probed status is reused.
+const statusTTL = 30 * time.Second
+
+func (p *Provider) cachedStatus() (apps.EngineStatus, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.statusAt.IsZero() && time.Since(p.statusAt) < statusTTL {
+		return p.status, true
+	}
+	return apps.EngineStatus{}, false
 }
 
 // Invalidate drops the cached status, so the next Status asks the engine again.
@@ -229,6 +266,7 @@ func (p *Provider) Status(ctx context.Context) apps.EngineStatus {
 func (p *Provider) Invalidate() {
 	p.mu.Lock()
 	p.statusAt = time.Time{}
+	p.statusGen++
 	p.mu.Unlock()
 }
 

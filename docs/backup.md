@@ -194,6 +194,19 @@ listing each would make that page cost one subprocess per installed app. It also
 cannot be answered from what is installed — on a rebuilt box the repository is the
 only thing that still knows the apps existed, which is exactly when the page matters.
 
+**The adapter answers every read from one cached `list-all`** (`internal/backup/adapter/listing.go`):
+`List` for one app, `ListAll`, and `ListUserData` all read the same listing, and readers
+that arrive together share one fetch. One subprocess per engine was still slow — each
+verb is a `docker exec` plus a kopia process opening the repository over the network,
+1.5–2 s whatever it is asked (holyhorse, 2026-12-04), so the Backups page's
+`status` + `list-all` + `list userdata` took five seconds. It is safe because the
+repository changes only through the adapter: every verb not on its read-only list
+(`readOnlyVerbs`) drops the listing before and after it runs, so a backup that just
+finished is on the next read, and a listing fetched across a write is never kept. A
+five-minute expiry covers the one change Maison does not make — another client writing
+to the same repository. A failed read is not cached. The status probe is single-flight
+for the same reason: the page asks for status and the list together.
+
 ### What the registry owns, and what a provider owns
 
 The registry keeps everything that is not storage: the per-app `enter`/`leave` lock,
@@ -1098,7 +1111,8 @@ Two knock-on changes:
   `Set.List` for one app, `Set.ListAll` for the global page. The caching the earlier draft called for turned out to be the wrong fix: the
   cost was never one query, it was one query *per app*. `Provider.ListAll` returns
   every app in a single call instead, so the page costs one subprocess per engine
-  however many apps it shows, with nothing stale to invalidate.
+  however many apps it shows. (Later, that one call was cached too, invalidated by
+  every write verb — see "The adapter answers every read from one cached `list-all`".)
 - Install-from-backup still goes through `RestoreBackup`, so it inherits the first
   two paths unchanged. It does **not** get the in-place path, and does not need it:
   a fresh install has no live folder to write over.
