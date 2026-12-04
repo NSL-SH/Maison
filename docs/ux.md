@@ -19,6 +19,14 @@ way so far, and the models to copy:
   was written: what the setting results in for the owner (whether apps can be opened,
   from where, amber when they are open to the internet behind their own login only)
   and each app's address as a link. The form moved, whole, into the fold.
+- Settings › Notifications (`web/src/lib/components/settings/NotificationsSection.svelte`):
+  the status line answers two questions at once, is anything wrong and will the owner
+  hear about it away from the dashboard. It counts every open problem, including ones
+  already marked seen. Marking a problem seen does not fix it. The one field an owner
+  fills in (the address alerts go to) and the test button stay up front. The mail
+  server and the per-kind list of what is emailed go in the fold. A missing mail
+  server keeps its warning up front. The fold opens by itself only when the owner is
+  the one who can set a server up.
 
 A page that is only settings still has a first layer: the effect of those settings,
 said in the owner's words and shown on their own things.

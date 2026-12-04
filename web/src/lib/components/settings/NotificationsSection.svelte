@@ -9,9 +9,17 @@
    * will be: a PCS relays through whatever the deployment gave it, into a consumer
    * mailbox that may file it as spam, and none of that is visible from this box. The
    * page and the badge are the surface that cannot silently fail.
+   *
+   * Two layers (docs/ux.md). First: one status line (anything wrong, and whether the
+   * owner hears of it away from the dashboard), what needs attention, and the email
+   * card an owner fills in (their address, a test, the opt-in activity mails). Then,
+   * folded: the mail server itself and the per-kind list of which alerts are emailed.
+   * A missing mail server is not hidden in the fold: its warning stays up front, and
+   * the fold opens by itself when the owner is the one who can set a server up.
    */
   import { t } from '../../i18n'
   import ManagedNotice from './ManagedNotice.svelte'
+  import InfoTip from '../InfoTip.svelte'
   import { settings, isStoredSecret } from '../../stores/settings'
   import {
     incidents,
@@ -34,7 +42,10 @@
   let note = $state('')
   let showResolved = $state(false)
 
-  loadIncidents()
+  // Whether the register has answered once: until then the store holds its empty
+  // default, which would read as "no mail server" in the status line.
+  let loaded = $state(false)
+  loadIncidents().finally(() => (loaded = true))
   $effect(() => subscribeIncidents())
 
   const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -105,18 +116,80 @@
       ...Object.keys($incidents.muted),
     ]),
   ])
+
+  // ── The two layers (docs/ux.md) ─────────────────────────────────────────────────
+
+  /** The status line: is anything wrong, and does the owner hear about it away from
+   *  the dashboard. Counts everything open, seen or not: marking a problem seen does
+   *  not fix it, and a green line above the "Needs attention" card would be a lie. */
+  type Summary = { tone: 'ok' | 'warn' | 'bad'; title: string; text: string }
+  const summary = $derived.by((): Summary => {
+    const n = open.length
+    const critical = open.filter((i) => i.severity === 'critical').length
+    const where = !loaded
+      ? ''
+      : $incidents.mail_configured
+      ? smtp.to
+        ? $t('notifications_sum_mailed_to', { to: smtp.to })
+        : $t('notifications_sum_mailed')
+      : $t('notifications_sum_not_mailed')
+    if (critical) return { tone: 'bad', title: $t(`notifications_sum_problems_${n === 1 ? 'one' : 'other'}`, { n: String(n) }), text: where }
+    if (n) return { tone: 'warn', title: $t(`notifications_sum_look_${n === 1 ? 'one' : 'other'}`, { n: String(n) }), text: where }
+    return { tone: 'ok', title: $t('notifications_sum_ok'), text: where }
+  })
+
+  /** The mail-server fold. Opens by itself when nothing can be emailed and the owner
+   *  is the one who can set a server up — judged once the register has answered,
+   *  since the store's empty default says "no mail" before it has. */
+  let advancedOpen = $state(false)
+  $effect(() => {
+    if (loaded && !$incidents.mail_configured && !smtpOwner) advancedOpen = true
+  })
 </script>
 
+<!-- Earlier alerts: under the open ones when there are any, under the status line
+     when everything is clear. -->
+{#snippet history()}
+  {#if recent.length > 0}
+    <button class="link" onclick={() => (showResolved = !showResolved)}>
+      {showResolved ? $t('notifications_hide_history') : $t('notifications_show_history', { n: String(recent.length) })}
+    </button>
+    {#if showResolved}
+      <ul class="list history">
+        {#each recent as inc (inc.id + inc.resolved)}
+          <li class="inc">
+            <span class="dot done"></span>
+            <div class="body">
+              <p class="title">{label(inc)}</p>
+              <p class="meta">{$t(inc.dismissed ? 'notifications_dismissed' : 'notifications_cleared', { when: when(inc.resolved ?? '') })}</p>
+            </div>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  {/if}
+{/snippet}
+
 <header class="head">
-  <h3>{$t('notifications')}</h3>
-  <p class="hint">{$t('notifications_hint')}</p>
+  <h3>{$t('notifications')}<InfoTip text={$t('notifications_hint')} /></h3>
+  <p class="hint">{$t('notifications_hint_short')}</p>
 </header>
 
+<!-- ── First layer: is anything wrong, and will I hear about it ─────────────────── -->
+<section class="card status {summary.tone}">
+  <div class="sline">
+    <span class="sdot" aria-hidden="true"></span>
+    <div class="stext">
+      <strong>{summary.title}</strong>
+      {#if summary.text}<span>{summary.text}</span>{/if}
+    </div>
+  </div>
+  {#if open.length === 0}{@render history()}{/if}
+</section>
+
+{#if open.length > 0}
 <section class="card">
   <h4>{$t('notifications_open')}</h4>
-  {#if open.length === 0}
-    <p class="empty">{$t('notifications_all_clear')}</p>
-  {:else}
     <ul class="list">
       {#each open as inc (inc.id)}
         <li class="inc" class:acked={inc.acked}>
@@ -139,129 +212,40 @@
         </li>
       {/each}
     </ul>
-  {/if}
-
-  {#if recent.length > 0}
-    <button class="link" onclick={() => (showResolved = !showResolved)}>
-      {showResolved ? $t('notifications_hide_history') : $t('notifications_show_history', { n: String(recent.length) })}
-    </button>
-    {#if showResolved}
-      <ul class="list history">
-        {#each recent as inc (inc.id + inc.resolved)}
-          <li class="inc">
-            <span class="dot done"></span>
-            <div class="body">
-              <p class="title">{label(inc)}</p>
-              <p class="meta">{$t(inc.dismissed ? 'notifications_dismissed' : 'notifications_cleared', { when: when(inc.resolved ?? '') })}</p>
-            </div>
-          </li>
-        {/each}
-      </ul>
-    {/if}
-  {/if}
+  {@render history()}
 </section>
+{/if}
 
+<!-- The email card: the two things an owner sets here (their address, and whether
+     app installs are mailed too) and the test. The server behind it is folded below. -->
 <section class="card">
-  <h4>{$t('notifications_mail')}</h4>
-  <p class="hint">{$t('notifications_mail_hint')}</p>
+  <h4>{$t('notifications_email')}<InfoTip text={$t('notifications_mail_hint')} /></h4>
 
   {#if !$incidents.mail_configured}
-    <p class="warn">{$t('notifications_mail_unconfigured')}</p>
-  {/if}
-  {#if smtpOwner}
-    <ManagedNotice owner={smtpOwner} />
+    <p class="warn">{smtpOwner ? $t('notifications_mail_unconfigured') : $t('notifications_mail_unconfigured_fix')}</p>
   {/if}
 
-  <div class="smtp-fields" class:managed={!!smtpOwner}>
-  <label class="row">
-    <span>{$t('notifications_smtp_host')}</span>
-    <input
-      value={smtp.host}
-      disabled={busy || !!smtpOwner}
-      placeholder={$t('notifications_smtp_host_placeholder')}
-      oninput={(e) => setSmtp({ host: e.currentTarget.value })}
-    />
-  </label>
-  <label class="row">
-    <span>{$t('notifications_smtp_port')}</span>
-    <input
-      class="short"
-      type="number"
-      min="1"
-      max="65535"
-      value={smtp.port || 587}
-      disabled={busy || !!smtpOwner}
-      oninput={(e) => setSmtp({ port: Number(e.currentTarget.value) })}
-    />
-  </label>
-  <label class="row">
-    <span>{$t('notifications_smtp_security')}</span>
-    <select value={smtp.security || 'starttls'} disabled={busy || !!smtpOwner} onchange={(e) => setSmtp({ security: e.currentTarget.value })}>
-      <option value="starttls">STARTTLS</option>
-      <option value="tls">TLS</option>
-      <option value="none">{$t('notifications_smtp_security_none')}</option>
-    </select>
-  </label>
-  <label class="row">
-    <span>{$t('notifications_smtp_user')}</span>
-    <input value={smtp.user ?? ''} disabled={busy || !!smtpOwner} oninput={(e) => setSmtp({ user: e.currentTarget.value })} />
-  </label>
-  <label class="row">
-    <span>{$t('notifications_smtp_pass')}</span>
-    <input
-      type="password"
-      value={passSaved ? '' : (smtp.pass ?? '')}
-      placeholder={passSaved ? $t('notifications_smtp_pass_saved') : ''}
-      disabled={busy || !!smtpOwner}
-      oninput={(e) => setSmtp({ pass: e.currentTarget.value })}
-    />
-  </label>
   <label class="row">
     <span>{$t('notifications_smtp_to')}</span>
-    <input value={smtp.to ?? ''} disabled={busy || !!smtpOwner} oninput={(e) => setSmtp({ to: e.currentTarget.value })} />
+    <input
+      type="email"
+      value={smtp.to ?? ''}
+      disabled={busy || !!smtpOwner}
+      placeholder={$t('notifications_to_placeholder')}
+      oninput={(e) => setSmtp({ to: e.currentTarget.value })}
+    />
   </label>
-  <label class="row">
-    <span>{$t('notifications_smtp_from')}</span>
-    <input value={smtp.from ?? ''} disabled={busy || !!smtpOwner} oninput={(e) => setSmtp({ from: e.currentTarget.value })} />
-  </label>
-  </div>
-  {#if !smtpOwner}<p class="hint">{$t('notifications_smtp_inherit_hint')}</p>{/if}
+  {#if smtpOwner}<p class="hint quiet">{$t('notifications_set_up_by', { owner: smtpOwner })}</p>{/if}
 
   <div class="actions">
     <button disabled={busy} onclick={test}>{$t('notifications_test')}</button>
   </div>
   {#if error}<p class="err">{error}</p>{/if}
   {#if note}<p class="ok">{note}</p>{/if}
-</section>
 
-<section class="card">
-  <h4>{$t('notifications_mute')}</h4>
-  <p class="hint">{$t('notifications_mute_hint')}</p>
-  {#if historyOff}<p class="hint warn">{$t('notifications_needs_history')}</p>{/if}
-  <div class="kinds">
-    {#each kinds as kind (kind)}
-      <label class="check">
-        <input
-          type="checkbox"
-          checked={!$incidents.muted[kind]}
-          disabled={busy}
-          onchange={(e) => act(() => muteKind(kind, !e.currentTarget.checked))}
-        />
-        {kindName(kind)}
-        {#if historyOff && HISTORY_KINDS.includes(kind)}
-          <span class="off">({$t('notifications_history_off')})</span>
-        {/if}
-      </label>
-    {/each}
-  </div>
-</section>
-
-<section class="card">
-  <h4>{$t('notifications_activity')}</h4>
-  <p class="hint">{$t('notifications_activity_hint')}</p>
-  {#if !$incidents.mail_configured}
-    <p class="warn">{$t('notifications_activity_no_mail')}</p>
-  {/if}
+  <!-- Things that happened rather than things that are wrong: opt-in, and only ever
+       mailed, so they sit with the address rather than with the alert list. -->
+  <p class="also">{$t('notifications_also')}</p>
   <div class="kinds">
     {#each ACTIVITY_KINDS as kind (kind)}
       <label class="check">
@@ -277,18 +261,196 @@
   </div>
 </section>
 
+<!-- ── Second layer: the mail server, and which alerts are emailed ───────────────── -->
+<details class="card advanced" bind:open={advancedOpen}>
+  <summary>
+    <span class="caret" aria-hidden="true">›</span>
+    {$t('notifications_advanced')}
+  </summary>
+  <div class="adv">
+    <h4>{$t('notifications_server')}</h4>
+    {#if smtpOwner}
+      <ManagedNotice owner={smtpOwner} />
+    {/if}
+    <div class="smtp-fields" class:managed={!!smtpOwner}>
+      <label class="row">
+        <span>{$t('notifications_smtp_host')}</span>
+        <input
+          value={smtp.host}
+          disabled={busy || !!smtpOwner}
+          placeholder={$t('notifications_smtp_host_placeholder')}
+          oninput={(e) => setSmtp({ host: e.currentTarget.value })}
+        />
+      </label>
+      <label class="row">
+        <span>{$t('notifications_smtp_port')}</span>
+        <input
+          class="short"
+          type="number"
+          min="1"
+          max="65535"
+          value={smtp.port || 587}
+          disabled={busy || !!smtpOwner}
+          oninput={(e) => setSmtp({ port: Number(e.currentTarget.value) })}
+        />
+      </label>
+      <label class="row">
+        <span>{$t('notifications_smtp_security')}</span>
+        <select value={smtp.security || 'starttls'} disabled={busy || !!smtpOwner} onchange={(e) => setSmtp({ security: e.currentTarget.value })}>
+          <option value="starttls">STARTTLS</option>
+          <option value="tls">TLS</option>
+          <option value="none">{$t('notifications_smtp_security_none')}</option>
+        </select>
+      </label>
+      <label class="row">
+        <span>{$t('notifications_smtp_user')}</span>
+        <input value={smtp.user ?? ''} disabled={busy || !!smtpOwner} oninput={(e) => setSmtp({ user: e.currentTarget.value })} />
+      </label>
+      <label class="row">
+        <span>{$t('notifications_smtp_pass')}</span>
+        <input
+          type="password"
+          value={passSaved ? '' : (smtp.pass ?? '')}
+          placeholder={passSaved ? $t('notifications_smtp_pass_saved') : ''}
+          disabled={busy || !!smtpOwner}
+          oninput={(e) => setSmtp({ pass: e.currentTarget.value })}
+        />
+      </label>
+      <label class="row">
+        <span>{$t('notifications_smtp_from')}</span>
+        <input value={smtp.from ?? ''} disabled={busy || !!smtpOwner} oninput={(e) => setSmtp({ from: e.currentTarget.value })} />
+      </label>
+    </div>
+    {#if !smtpOwner}<p class="hint">{$t('notifications_smtp_inherit_hint')}</p>{/if}
+
+    <h4 class="gap">{$t('notifications_mute')}</h4>
+    <p class="hint">{$t('notifications_mute_hint')}</p>
+    {#if historyOff}<p class="hint warn">{$t('notifications_needs_history')}</p>{/if}
+    <div class="kinds">
+      {#each kinds as kind (kind)}
+        <label class="check">
+          <input
+            type="checkbox"
+            checked={!$incidents.muted[kind]}
+            disabled={busy}
+            onchange={(e) => act(() => muteKind(kind, !e.currentTarget.checked))}
+          />
+          {kindName(kind)}
+          {#if historyOff && HISTORY_KINDS.includes(kind)}
+            <span class="off">({$t('notifications_history_off')})</span>
+          {/if}
+        </label>
+      {/each}
+    </div>
+  </div>
+</details>
+
 <style>
   .head {
     max-width: 46rem;
     margin-bottom: 1rem;
   }
   .card {
+    box-sizing: border-box;
     max-width: 46rem;
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: 12px;
     padding: 1rem 1.25rem;
-    margin-bottom: 1.25rem;
+    margin-bottom: 1rem;
+    color: var(--text);
+  }
+
+  /* The status line (docs/ux.md). */
+  .status {
+    --tone: var(--grey-600);
+    border-left: 4px solid var(--tone);
+  }
+  .status.ok {
+    --tone: var(--dot-ok);
+  }
+  .status.warn {
+    --tone: var(--progress-backup);
+  }
+  .status.bad {
+    --tone: var(--red);
+  }
+  .sline {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+  }
+  .sdot {
+    flex: none;
+    width: 0.7rem;
+    height: 0.7rem;
+    border-radius: 50%;
+    background: var(--tone);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--tone) 20%, transparent);
+  }
+  .stext {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    min-width: 0;
+    font-size: 0.85rem;
+    color: var(--text-muted);
+    overflow-wrap: anywhere;
+  }
+  .stext strong {
+    font-size: 0.95rem;
+    color: var(--text);
+  }
+  .status .link {
+    margin: 0.4rem 0 0 1.45rem;
+  }
+  .status .history {
+    margin-left: 1.45rem;
+  }
+
+  /* The opt-in activity mails, under the address. */
+  .also {
+    margin: 1rem 0 0.25rem;
+    font-size: 0.85rem;
+    color: var(--text-muted);
+  }
+  .quiet {
+    margin: -0.25rem 0 0.5rem;
+    font-size: 0.8rem;
+  }
+
+  /* The mail-server fold. */
+  .advanced {
+    padding: 0;
+  }
+  .advanced > summary {
+    list-style: none;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.8rem 1.25rem;
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--text-muted);
+    cursor: pointer;
+    user-select: none;
+  }
+  .advanced > summary::-webkit-details-marker {
+    display: none;
+  }
+  .caret {
+    display: inline-block;
+    width: 0.75rem;
+    transition: transform 0.12s ease;
+  }
+  .advanced[open] > summary .caret {
+    transform: rotate(90deg);
+  }
+  .adv {
+    padding: 0 1.25rem 1.1rem;
+  }
+  h4.gap {
+    margin-top: 1.5rem;
   }
   h3 {
     margin: 0 0 0.25rem;
@@ -302,8 +464,7 @@
     font-weight: 600;
     color: var(--text);
   }
-  .hint,
-  .empty {
+  .hint {
     margin: 0 0 0.75rem;
     font-size: 0.85rem;
     color: var(--text-muted);
@@ -319,7 +480,7 @@
     font-size: 0.85rem;
     color: var(--red);
   }
-  .ok {
+  p.ok {
     margin: 0.5rem 0 0;
     font-size: 0.85rem;
     color: var(--text-muted);
