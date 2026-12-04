@@ -14,6 +14,14 @@ way so far, and the models to copy:
 - Settings › Backups (`web/src/lib/components/settings/BackupsSection.svelte`): a
   status with several sources (one row per destination), owner tasks that block
   everything else, and settings per tab.
+- Settings › Routing (`web/src/lib/components/settings/RoutingSection.svelte`): a page
+  that was nothing but a configuration form. It had no first layer to move up, so one
+  was written: what the setting results in for the owner (whether apps can be opened,
+  from where, amber when they are open to the internet behind their own login only)
+  and each app's address as a link. The form moved, whole, into the fold.
+
+A page that is only settings still has a first layer: the effect of those settings,
+said in the owner's words and shown on their own things.
 
 ## Two layers
 

@@ -14,6 +14,10 @@
   //
   // Applying is explicit rather than per-keystroke: the save rewrites every app's
   // override and recreates every running container.
+  //
+  // Two layers (docs/ux.md): first a status line (how apps are reached, amber when
+  // they are open to the internet behind their own login only) and each app's
+  // address; then, folded, the mode, its fields, the preview and Save.
   import { onMount } from 'svelte'
   import {
     loadRouting,
@@ -25,6 +29,8 @@
   } from '../../stores/settings'
   import { t } from '../../i18n'
   import ManagedNotice from './ManagedNotice.svelte'
+  import InfoTip from '../InfoTip.svelte'
+  import { apps } from '../../stores/apps'
 
   type LabelRow = { key: string; value: string }
   type DomainDraft = { name: string; domain: string; labels: LabelRow[] }
@@ -95,7 +101,8 @@
   }
 
   const payload = $derived(toSetting(draft))
-  const dirty = $derived(JSON.stringify(payload) !== saved)
+  // Not before the first load: the blank draft is not an edit.
+  const dirty = $derived(!!view && JSON.stringify(payload) !== saved)
   const managedBy = $derived(view?.managedBy ?? '')
   const complete = $derived(draft.renderer !== 'labels' || (draft.domains.length > 0 && draft.domains.every((d) => d.name.trim() && d.domain.trim())))
 
@@ -196,17 +203,103 @@
   const removeLabel = (d: DomainDraft, i: number) => (d.labels = d.labels.filter((_, n) => n !== i))
 
   const RENDERERS = ['ports', 'labels', 'external'] as const
+
+  // ── The two layers (docs/ux.md) ─────────────────────────────────────────────────
+  //
+  // First, what an owner who is not technical asks of this page: can my apps be
+  // opened, from where, and at what address. One status line, then each app's
+  // address. Then, folded: how that is done (the mode, its fields, the preview, Save).
+
+  /** The apps an owner opens: a web page of their own, a tile of their own. Services
+   *  and an app's extensions have no address to show. */
+  const reachable = $derived(
+    $apps
+      .filter((a) => (a.url || a.dot_url) && a.view !== 'service' && !a.parent)
+      .slice()
+      .sort((a, b) => a.name.localeCompare(b.name)),
+  )
+
+  /** What the owner sees of an address: the host and port, no scheme or trailing slash. */
+  function shown(url: string): string {
+    return url.replace(/^[a-z]+:\/\//i, '').replace(/\/$/, '')
+  }
+
+  type Summary = { tone: 'ok' | 'warn' | 'muted'; title: string; text: string }
+  const summary = $derived.by((): Summary | null => {
+    if (!view) return null
+    const mode = view.effective.renderer
+    const example = reachable[0]?.url ? $t('routing_sum_example', { address: shown(reachable[0].url) }) : ''
+    const by = managedBy ? $t('routing_sum_managed', { owner: managedBy }) : ''
+    const text = (...parts: string[]) => parts.filter(Boolean).join(' ')
+    if (mode === 'ports' && view.publicWarning) {
+      return { tone: 'warn', title: $t('routing_sum_public'), text: text($t('routing_sum_public_text'), by) }
+    }
+    if (mode === 'ports') return { tone: 'ok', title: $t('routing_sum_ports'), text: text(example, by) }
+    if (mode === 'external') return { tone: 'muted', title: $t('routing_sum_external'), text: text(example, by) }
+    return { tone: 'ok', title: $t('routing_sum_labels'), text: text(example, by) }
+  })
+
+  /** The fold. It opens by itself where there is something to do in it: apps open to
+   *  the internet on a box whose owner can change that, and unsaved edits (closing it
+   *  must not hide them). */
+  let advancedOpen = $state(false)
+  $effect(() => {
+    if (dirty || error) advancedOpen = true
+  })
+  $effect(() => {
+    if (view?.publicWarning && view.effective.renderer === 'ports' && !managedBy) advancedOpen = true
+  })
 </script>
 
-<section class="card">
-  <header>
-    <h3>{$t('routing')}</h3>
-    <p class="hint">{$t('routing_hint')}</p>
-  </header>
+<header class="head">
+  <h3>{$t('routing')}<InfoTip text={$t('routing_hint')} /></h3>
+  <p class="hint">{$t('routing_hint_short')}</p>
+</header>
 
-  {#if loading}
-    <p class="note">{$t('loading')}</p>
-  {:else}
+{#if loading}
+  <p class="note">{$t('loading')}</p>
+{:else}
+  <!-- ── First layer: can my apps be opened, and where ──────────────────────────── -->
+  {#if summary}
+    <section class="card status {summary.tone}">
+      <div class="sline">
+        <span class="sdot" aria-hidden="true"></span>
+        <div class="stext">
+          <strong>{summary.title}</strong>
+          {#if summary.text}<span>{summary.text}</span>{/if}
+        </div>
+      </div>
+    </section>
+  {/if}
+
+  <section class="card">
+    <h4>{$t('routing_addresses')}</h4>
+    {#if reachable.length === 0}
+      <p class="note">{$t('routing_addresses_empty')}</p>
+    {:else}
+      <ul class="apps">
+        {#each reachable as a (a.id)}
+          <li class="app">
+            {#if a.icon}
+              <img class="aicon" src={a.icon} alt="" />
+            {:else}
+              <span class="aicon blank" aria-hidden="true">{a.name.slice(0, 1).toUpperCase()}</span>
+            {/if}
+            <span class="aname">{a.name}</span>
+            <a class="addr" href={a.url || a.dot_url} target="_blank" rel="noreferrer">{shown(a.url || a.dot_url || '')}</a>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  </section>
+
+  <!-- ── Second layer: how they are reached ──────────────────────────────────────── -->
+  <details class="card advanced" bind:open={advancedOpen}>
+    <summary>
+      <span class="caret" aria-hidden="true">›</span>
+      {$t('routing_advanced')}
+    </summary>
+    <div class="adv">
     {#if managedBy}
       <ManagedNotice owner={managedBy} />
     {:else if !view?.setting}
@@ -329,20 +422,14 @@
     </fieldset>
 
     {#if error}<p class="err">{error}</p>{/if}
-  {/if}
-</section>
+    </div>
+  </details>
+{/if}
 
 <style>
-  .card {
+  .head {
     max-width: 46rem;
-    border: 1px solid hsla(208, 16%, 90%, 1);
-    border-radius: 10px;
-    padding: 1.25rem 1.5rem 1.5rem;
-    display: flex;
-    flex-direction: column;
-    gap: 1rem;
-  }
-  header {
+    margin-bottom: 1rem;
     display: flex;
     flex-direction: column;
     gap: 0.35rem;
@@ -351,7 +438,153 @@
     margin: 0;
     font-size: 0.95rem;
     font-weight: 600;
-    color: #29343d;
+    color: var(--text);
+  }
+  h4 {
+    margin: 0;
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .card {
+    box-sizing: border-box;
+    max-width: 46rem;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 1rem 1.25rem;
+    margin-bottom: 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    color: var(--text);
+  }
+
+  /* The status line (docs/ux.md). */
+  .status {
+    --tone: var(--grey-600);
+    border-left: 4px solid var(--tone);
+  }
+  .status.ok {
+    --tone: var(--dot-ok);
+  }
+  .status.warn {
+    --tone: var(--progress-backup);
+  }
+  .sline {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+  }
+  .sdot {
+    flex: none;
+    width: 0.7rem;
+    height: 0.7rem;
+    border-radius: 50%;
+    background: var(--tone);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--tone) 20%, transparent);
+  }
+  .stext {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    min-width: 0;
+    font-size: 0.85rem;
+    color: var(--text-muted);
+    overflow-wrap: anywhere;
+  }
+  .stext strong {
+    font-size: 0.92rem;
+    color: var(--text);
+  }
+
+  /* Each app's address. */
+  .apps {
+    list-style: none;
+    margin: 0 -0.25rem;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .app {
+    display: flex;
+    align-items: center;
+    gap: 0.7rem;
+    min-height: 2.4rem;
+    padding: 0.2rem 0.25rem;
+  }
+  .app + .app {
+    border-top: 1px solid var(--border);
+  }
+  .aicon {
+    flex: none;
+    width: 1.75rem;
+    height: 1.75rem;
+    object-fit: contain;
+    -webkit-mask: var(--squircle) center / contain no-repeat;
+    mask: var(--squircle) center / contain no-repeat;
+  }
+  .aicon.blank {
+    display: grid;
+    place-items: center;
+    background: var(--surface-3);
+    color: var(--text-muted);
+    font-size: 0.8rem;
+    font-weight: 600;
+  }
+  .aname {
+    flex: none;
+    min-width: 7rem;
+    font-size: 0.88rem;
+    font-weight: 600;
+  }
+  .addr {
+    flex: 1;
+    min-width: 0;
+    text-align: right;
+    font-size: 0.82rem;
+    color: var(--primary);
+    text-decoration: none;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .addr:hover {
+    text-decoration: underline;
+  }
+
+  /* The fold. */
+  .advanced {
+    padding: 0;
+    gap: 0;
+  }
+  .advanced > summary {
+    list-style: none;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.8rem 1.25rem;
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--text-muted);
+    cursor: pointer;
+    user-select: none;
+  }
+  .advanced > summary::-webkit-details-marker {
+    display: none;
+  }
+  .caret {
+    display: inline-block;
+    width: 0.75rem;
+    transition: transform 0.12s ease;
+  }
+  .advanced[open] > summary .caret {
+    transform: rotate(90deg);
+  }
+  .adv {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    padding: 0 1.25rem 1.25rem;
   }
   .sub {
     margin: 0.5rem 0 0;
