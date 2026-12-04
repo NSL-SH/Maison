@@ -34,6 +34,14 @@
    * a backup restores from wherever it actually is rather than from whichever engine
    * happens to be selected today.
    *
+   * TWO LAYERS (docs/ux.md). First what an owner who is not technical needs: the status
+   * line and where the backups are, Back up now, whether it runs by itself and when,
+   * and — in each destination's tab — whatever only the owner can do before it backs
+   * anything up (approve it, enter its key, choose its storage or password, save a key
+   * no copy of which has left the box), then their files and their apps' backups to
+   * restore. Then, folded per destination: what it is, whether it is used, retention,
+   * the key once a copy exists, rescanning for engines.
+   *
    * THERE IS NO SAVE BUTTON. Every control commits when it changes. The button was the
    * page's most reported bug — you ticked "run backups automatically", read the
    * sentence next to it, and left with the schedule still off — and no amount of
@@ -75,6 +83,7 @@
   import RunPanel from './RunPanel.svelte'
   import UserDataCard from './UserDataCard.svelte'
   import InfoTip from '../InfoTip.svelte'
+  import { apps } from '../../stores/apps'
 
   /** A plain deep copy of a value that may be reactive.
    *
@@ -785,21 +794,84 @@
   const toggle = (app: string) => {
     opened[app] = !isOpen(app)
   }
+
+  // --- the two layers (docs/ux.md) ------------------------------------------------
+
+  /** The installed apps' tiles, for each backup group's icon and display name. An
+   *  uninstalled app has neither, and shows its folder name and its initial. */
+  const tileOf = $derived(new Map($apps.map((a) => [a.id, a])))
+
+  /** The newest backup any receiving destination holds: the healthy status line's
+   *  "last backup". Stamps share one format, so comparing them as strings orders them. */
+  const lastAny = $derived(rows.filter((r) => r.receives).reduce((best, r) => (r.last > best ? r.last : best), ''))
+
+  /** The one status line. The alert when there is one; otherwise, and only once the
+   *  status is known, the plain "backed up" that the alert's silence used to imply. */
+  type Summary = { tone: 'ok' | 'warn' | 'bad' | 'muted'; title: string; text: string }
+  const summary = $derived.by((): Summary | null => {
+    if (alert) return { tone: alert.level === 'checking' ? 'muted' : (alert.level as Summary['tone']), title: alert.text, text: '' }
+    if (!status) return null
+    const last = lastAny ? $t('backup_sum_last', { when: renderStamp(lastAny) }) : ''
+    // Backed up, but readable only with a key that exists nowhere else: lose the box and
+    // every one of those backups is lost with it. Not an alert — nothing failed — but
+    // not green either.
+    const unsaved = (status.engines ?? []).some((e) => e.enabled && e.encrypted && e.has_key && !e.secret_sent)
+    if (unsaved) return { tone: 'warn', title: $t('backup_sum_ok'), text: [last, $t('backup_sum_key_unsaved')].filter(Boolean).join(' ') }
+    return { tone: 'ok', title: $t('backup_sum_ok'), text: last }
+  })
+
+  /** Something only the owner can do for the open destination before it backs anything
+   *  up: approve it, enter its key, choose its storage or its password. It leads the
+   *  tab, above the backups, rather than waiting in the settings fold. */
+  const needsOwner = $derived(
+    !!activeInfo && (activeInfo.needs_approval || activeInfo.needs_recovery || !!activeInfo.setup_url || activeInfo.needs_secret),
+  )
+
+  /** A key that exists only on this box: lose the box and every backup it encrypted
+   *  is unreadable. So it is asked for up front, until a copy has left the box.
+   *
+   *  Pinned for the rest of the visit once shown up front: mailing the key is what
+   *  ends the risk, and the block jumping into the fold at that moment would take the
+   *  "sent to …" receipt with it. */
+  let keyPinned = $state<Record<string, boolean>>({})
+  const keyAtRisk = $derived(
+    !!activeInfo &&
+      activeInfo.encrypted &&
+      activeInfo.has_key &&
+      !activeInfo.secret_sent &&
+      !activeInfo.needs_recovery &&
+      !activeInfo.setup_url &&
+      !activeInfo.needs_secret,
+  )
+  $effect(() => {
+    if (keyAtRisk && activeInfo && !keyPinned[activeInfo.id]) keyPinned = { ...keyPinned, [activeInfo.id]: true }
+  })
+  const keyUpFront = $derived(!!activeInfo && (keyAtRisk || !!keyPinned[activeInfo.id]))
+
+  /** The open destination's settings fold. Folded by default: what is in it — where
+   *  the storage is, what it keeps, its key — is set once and rarely revisited. */
+  let settingsOpen = $state(false)
 </script>
 
 <header class="head">
   <h3>{$t('backups')}<InfoTip text={$t('backup_info_what')} /></h3>
-  <p class="hint">{$t('backups_hint')}</p>
+  <p class="hint">{$t('backups_hint_short')}</p>
 </header>
 
 <!-- ── Where your backups are ─────────────────────────────────────────────────────
      Before any control, because it is the question the page is opened with and it used
-     to be the one thing the page could not answer. One row per destination: engines are
-     independent, so a night where one succeeded and another did not has no single
-     honest verdict. -->
-<section class="state">
-  {#if alert}
-    <p class="verdict {alert.level}">{alert.text}</p>
+     to be the one thing the page could not answer. One status line for the page (the
+     docs/ux.md pattern), then one row per destination: engines are independent, so a
+     night where one succeeded and another did not has no single honest verdict. -->
+<section class="card status {summary?.tone ?? 'muted'}">
+  {#if summary}
+    <div class="sline">
+      <span class="sdot" aria-hidden="true"></span>
+      <div class="stext">
+        <strong>{summary.title}</strong>
+        {#if summary.text}<span>{summary.text}</span>{/if}
+      </div>
+    </div>
   {/if}
 
   <!-- A pause is meant to end, and the way it goes wrong is being forgotten — so it sits
@@ -838,7 +910,6 @@
     <button class="go" onclick={runNow} disabled={busy || runState?.running}>
       {$t('backup_run_now')}
     </button>
-    <button class="ghost" onclick={rescan} disabled={busy}>{$t('backup_engines_rescan')}</button>
   </div>
 
     <!-- The plan, live: what is being backed up, how far in, and what is still to
@@ -857,23 +928,22 @@
      Global, and the comment at the top of this file says why: one Scheduler, which
      serialises because it stops containers. -->
 <section class="card">
-  <h4>{$t('backup_run')}</h4>
-  <p class="hint">{$t('backup_run_hint')}</p>
+  <!-- Two lines an owner reads in one glance: whether it runs by itself and when, and
+       whether their own files are in it. How the run works is the tip's business. -->
+  <h4>{$t('backup_auto')}<InfoTip text={$t('backup_run_hint')} /></h4>
 
   {#if conf && status}
-    <label class="check">
-      <input
-        type="checkbox"
-        checked={conf.enabled}
-        disabled={busy}
-        onchange={(e) => commit({ enabled: e.currentTarget.checked })}
-      />
-      {$t('backup_schedule_enabled')}
-    </label>
-
-    <label class="row">
-      <span>{$t('backup_schedule')}</span>
-      <span class="time">
+    <div class="check sched">
+      <label class="check">
+        <input
+          type="checkbox"
+          checked={conf.enabled}
+          disabled={busy}
+          onchange={(e) => commit({ enabled: e.currentTarget.checked })}
+        />
+        {$t('backup_schedule_line')}
+      </label>
+      <span class="time" aria-label={$t('backup_schedule')}>
         <input
           type="number"
           min="0"
@@ -892,7 +962,7 @@
           onchange={(e) => commit({ minute: Number(e.currentTarget.value) })}
         />
       </span>
-    </label>
+    </div>
 
     <label class="check">
       <input
@@ -958,308 +1028,415 @@
 {:else if loading && !engines.length}
   <section class="card"><p class="empty">{$t('loading')}</p></section>
 {:else if active}
-  <!-- What this engine is, in three facts that differ between engines and that the
-       page used to state once for the box — wrongly for at least one of them. -->
-  <section class="card">
-    <h4>{label(active.engine, active.name)}</h4>
-
-    <!-- An engine an installed app brought. Enabling it approves the image Maison will
-         run as root with every app's data in scope, so the image is shown and the click
-         is the owner's — nothing runs in it before. -->
-    {#if activeInfo?.needs_approval}
-      <div class="approval">
-        <p class="note warn">{$t('backup_approve_explain', { app: activeInfo.id })}</p>
-        {#if activeInfo.image}
-          <p class="hint">{$t('backup_approve_image')} <code>{activeInfo.image}</code></p>
-        {/if}
-        <button class="go" onclick={() => setApproved(activeInfo.id, true)} disabled={approving}>
-          {approving ? $t('backup_approve_working') : $t('backup_approve_submit')}
-        </button>
-        {#if approveError}<p class="err at-form">{approveError}</p>{/if}
-      </div>
-    {:else if activeInfo?.approved}
-      <p class="hint quiet">
-        {$t('backup_approved_fact', { image: activeInfo.approved })}
-        <button
-          class="ghost"
-          onclick={() => {
-            if (switchesOffLast(activeInfo.id) && !confirm($t('backup_confirm_last_off'))) return
-            setApproved(activeInfo.id, false)
-          }}
-          disabled={approving}
-        >
-          {$t('backup_approve_revoke')}
-        </button>
-      </p>
-      {#if approveError}<p class="err at-form">{approveError}</p>{/if}
-    {/if}
-
-    <dl class="props">
-      <div>
-        <dt>{$t('backup_prop_survives')}</dt>
-        <dd>{active.offsite ? $t('backup_survives_yes') : $t('backup_survives_no')}</dd>
-      </div>
-      <div>
-        <dt>{$t('backup_prop_encryption')}{#if activeInfo?.encrypted}<InfoTip text={$t('backup_info_encryption')} />{/if}</dt>
-        <dd>
-          <!-- Three states, not two. "Not encrypted" is true of the local engine and
-               false of a repository engine that merely has no repository yet — saying
-               it of the second is the kind of wrong that stops someone setting one up. -->
-          {#if !activeInfo?.encrypted}{$t('backup_encrypted_no')}
-          {:else if activeInfo.has_key}{$t('backup_encrypted_yes')}
-          {:else}{$t('backup_encrypted_no_key')}{/if}
-        </dd>
-      </div>
-      {#if activeInfo?.storage_url}
-        <div>
-          <dt>{$t('backup_prop_storage')}<InfoTip text={$t('backup_info_storage')} /></dt>
-          <dd>
-            {activeInfo.name ?? active.engine} ·
-            <a href={activeInfo.storage_url} target="_blank" rel="noopener noreferrer">{$t('backup_storage_link')}</a>
-          </dd>
+  <!-- ── What only the owner can do here, first ───────────────────────────────────
+       Approving the engine, entering its key, choosing its storage or its password:
+       nothing reaches this destination until it is done, so it leads the tab rather
+       than waiting in the settings fold. So does saving the key while no copy of it
+       has left the box. -->
+  {#if needsOwner || keyUpFront}
+    <section class="card attention">
+      <!-- An engine an installed app brought. Enabling it approves the image Maison will
+           run as root with every app's data in scope, so the image is shown and the click
+           is the owner's — nothing runs in it before. -->
+      {#if activeInfo?.needs_approval}
+        <div class="approval">
+          <p class="note warn">{$t('backup_approve_explain', { app: activeInfo.id })}</p>
+          {#if activeInfo.image}
+            <p class="hint">{$t('backup_approve_image')} <code>{activeInfo.image}</code></p>
+          {/if}
+          <button class="go" onclick={() => setApproved(activeInfo.id, true)} disabled={approving}>
+            {approving ? $t('backup_approve_working') : $t('backup_approve_submit')}
+          </button>
+          {#if approveError}<p class="err at-form">{approveError}</p>{/if}
         </div>
       {/if}
-    </dl>
-
-    <!-- Whether this engine is used. One switch rather than the single "default engine"
-         picker, and then the per-trigger ticks, it replaced: a backup lands in every
-         enabled destination, and an enabled destination takes everything — the nightly
-         run, the backup before an app update, and an uninstall's archive. The local disk
-         is a destination like the others and switches off the same way.
-
-         Setting it anywhere takes the box off the setting it was provisioned with, so an
-         engine that has never been configured shows the fallback it is actually running
-         on rather than an unticked box that would read as "nothing goes here". -->
-    <h4>{$t('backup_prop_receives')}</h4>
-    {#if conf && activeInfo}
-      <label class="check">
-        <input
-          type="checkbox"
-          checked={activeInfo.enabled}
-          disabled={busy}
-          onchange={(e) => {
-            const box = e.currentTarget
-            if (!box.checked && switchesOffLast(activeInfo.id) && !confirm($t('backup_confirm_last_off'))) {
-              box.checked = true
-              return
-            }
-            commitEnabled(activeInfo.id, box.checked)
-          }}
-        />
-        {$t('backup_enabled_label')}
-      </label>
-      <p class="hint quiet at-control">{$t('backup_enabled_hint')}</p>
-      {#if !activeInfo.enabled}
-        <p class="note at-control">{$t('backup_receives_nothing')}</p>
-      {/if}
-    {/if}
-
-    <!-- Retention, per engine and in one vocabulary.
-         There used to be four numbers for the box: three tiers that were handed to a
-         repository's own policy engine and did nothing at all on a box without one,
-         and a fourth ("copies on this disk") that was the only one doing any work.
-         Same control now, resolved for whichever engine's tab you are in — and the
-         tier modes are simply absent where the storage keeps full copies. -->
-    <h4>{$t('backup_retention')}</h4>
-    <p class="hint">
-      {activeInfo?.retention?.self_expiring
-        ? $t('backup_retention_by_engine')
-        : $t('backup_retention_by_maison')}
-    </p>
-
-    {#if conf && activeInfo}
-      <label class="row">
-        <span>{$t('backup_retention_mode')}</span>
-        <select
-          value={shownMode}
-          disabled={busy || !!activeInfo.retention?.locked?.includes('mode')}
-          onchange={(e) => setMode(activeInfo.id, e.currentTarget.value)}
-        >
-          {#each modes as m (m)}
-            <option value={m}>{$t(`backup_mode_${m}`)}</option>
-          {/each}
-        </select>
-      </label>
-
-      {#if shownMode === 'custom'}
-        <div class="tiers">
-          {#each ['daily', 'weekly', 'monthly'] as tier (tier)}
-            <label>
-              <span>{$t(`backup_keep_${tier}`)}</span>
+      <!-- The key belongs to the engine that has a repository, not to the box: each engine
+           declares its own (adapter.json "secret"), and the local engine has none because
+           its archives are not encrypted at all. -->
+      {#if activeInfo?.needs_recovery}
+        <!-- In place of the key block, not beside it: there is no key on this box to show
+             or mail, and the only useful thing to do with this engine is give it one. -->
+        <div class="recovery">
+          <h4>{$t('backup_recover_title')}</h4>
+          <p class="hint">{$t('backup_recover_explain')}</p>
+          {#if activeInfo.can_recover}
+            <form
+              class="recover-form"
+              onsubmit={(e) => {
+                e.preventDefault()
+                recover(activeInfo.id)
+              }}
+            >
               <input
-                type="number"
-                min="0"
-                value={keepOf[tier as 'daily' | 'weekly' | 'monthly']}
-                disabled={busy}
-                onchange={(e) =>
-                  commitEngine(activeInfo.id, {
-                    keep: { ...keepOf, [tier]: Number(e.currentTarget.value) },
-                  })}
-              />
-            </label>
-          {/each}
-        </div>
-      {:else if shownMode === 'count'}
-        <label class="row">
-          <span>{$t('backup_keep_count')}</span>
-          <input
-            type="number"
-            min="1"
-            value={activeInfo.retention?.count ?? 2}
-            disabled={busy}
-            onchange={(e) => commitEngine(activeInfo.id, { count: Number(e.currentTarget.value) })}
-          />
-        </label>
-      {:else if shownMode === 'age'}
-        <label class="row">
-          <span>{$t('backup_keep_age')}</span>
-          <input
-            type="number"
-            min="1"
-            value={activeInfo.retention?.max_age_days ?? 30}
-            disabled={busy}
-            onchange={(e) =>
-              commitEngine(activeInfo.id, { max_age_days: Number(e.currentTarget.value) })}
-          />
-        </label>
-      {/if}
-
-      <!-- Whose number this is. A value the deployment chose, presented as though the
-           user had typed it, is a value they will not think to question. -->
-      {#if inherited}
-        <p class="hint quiet">
-          {$t(`backup_retention_from_${activeInfo.retention?.source ?? 'default'}`)}
-        </p>
-      {/if}
-    {/if}
-
-    <!-- The key belongs to the engine that has a repository, not to the box: each engine
-         declares its own (adapter.json "secret"), and the local engine has none because
-         its archives are not encrypted at all. -->
-    {#if activeInfo?.needs_recovery}
-      <!-- In place of the key block, not beside it: there is no key on this box to show
-           or mail, and the only useful thing to do with this engine is give it one. -->
-      <div class="recovery">
-        <h4>{$t('backup_recover_title')}</h4>
-        <p class="hint">{$t('backup_recover_explain')}</p>
-        {#if activeInfo.can_recover}
-          <form
-            class="recover-form"
-            onsubmit={(e) => {
-              e.preventDefault()
-              recover(activeInfo.id)
-            }}
-          >
-            <input
-              type="password"
-              autocomplete="off"
-              spellcheck="false"
-              placeholder={$t('backup_recover_placeholder')}
-              aria-label={$t('backup_recover_placeholder')}
-              bind:value={recoveryKey}
-              disabled={recovering}
-            />
-            <button class="go" type="submit" disabled={recovering || !recoveryKey.trim()}>
-              {recovering ? $t('backup_recover_working') : $t('backup_recover_submit')}
-            </button>
-          </form>
-          {#if recoveryError}<p class="err at-form">{recoveryError}</p>{/if}
-        {:else}
-          <p class="hint quiet">{$t('backup_recover_unsupported')}</p>
-        {/if}
-        {#if activeInfo.recovery_help_url}
-          <p class="hint quiet">
-            <a href={activeInfo.recovery_help_url} target="_blank" rel="noopener noreferrer">
-              {$t('backup_recover_no_key')}
-            </a>
-          </p>
-        {/if}
-      </div>
-    {:else if activeInfo?.setup_url}
-      <!-- No storage is chosen for this engine: the deployment says where to choose one. -->
-      <div class="recovery">
-        <h4>{$t('backup_setup_title')}</h4>
-        <p class="hint">{$t('backup_setup_explain')}</p>
-        <p>
-          <a class="go" href={activeInfo.setup_url} target="_blank" rel="noopener noreferrer">
-            {$t('backup_setup_open')}
-          </a>
-        </p>
-      </div>
-    {:else if activeInfo?.needs_secret}
-      <!-- In place of the key block too: there is no repository yet, so no key to show,
-           mail or change — only one to choose. -->
-      <div class="recovery">
-        <h4>{$t('backup_init_title')}</h4>
-        <p class="hint">{$t('backup_init_explain', { name: secretName })}</p>
-        {#if activeInfo.can_init}
-          <form
-            class="recover-form change-form"
-            onsubmit={(e) => {
-              e.preventDefault()
-              initEngine(activeInfo.id)
-            }}
-          >
-            <div class="key">
-              <input
-                type="text"
+                type="password"
                 autocomplete="off"
                 spellcheck="false"
-                placeholder={$t('backup_secret_new_placeholder')}
-                aria-label={$t('backup_secret_new_placeholder')}
-                bind:value={initSecretValue}
-                oninput={() => (initCopied = false)}
+                placeholder={$t('backup_recover_placeholder')}
+                aria-label={$t('backup_recover_placeholder')}
+                bind:value={recoveryKey}
+                disabled={recovering}
+              />
+              <button class="go" type="submit" disabled={recovering || !recoveryKey.trim()}>
+                {recovering ? $t('backup_recover_working') : $t('backup_recover_submit')}
+              </button>
+            </form>
+            {#if recoveryError}<p class="err at-form">{recoveryError}</p>{/if}
+          {:else}
+            <p class="hint quiet">{$t('backup_recover_unsupported')}</p>
+          {/if}
+          {#if activeInfo.recovery_help_url}
+            <p class="hint quiet">
+              <a href={activeInfo.recovery_help_url} target="_blank" rel="noopener noreferrer">
+                {$t('backup_recover_no_key')}
+              </a>
+            </p>
+          {/if}
+        </div>
+      {:else if activeInfo?.setup_url}
+        <!-- No storage is chosen for this engine: the deployment says where to choose one. -->
+        <div class="recovery">
+          <h4>{$t('backup_setup_title')}</h4>
+          <p class="hint">{$t('backup_setup_explain')}</p>
+          <p>
+            <a class="go" href={activeInfo.setup_url} target="_blank" rel="noopener noreferrer">
+              {$t('backup_setup_open')}
+            </a>
+          </p>
+        </div>
+      {:else if activeInfo?.needs_secret}
+        <!-- In place of the key block too: there is no repository yet, so no key to show,
+             mail or change — only one to choose. -->
+        <div class="recovery">
+          <h4>{$t('backup_init_title')}</h4>
+          <p class="hint">{$t('backup_init_explain', { name: secretName })}</p>
+          {#if activeInfo.can_init}
+            <form
+              class="recover-form change-form"
+              onsubmit={(e) => {
+                e.preventDefault()
+                initEngine(activeInfo.id)
+              }}
+            >
+              <div class="key">
+                <input
+                  type="text"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder={$t('backup_secret_new_placeholder')}
+                  aria-label={$t('backup_secret_new_placeholder')}
+                  bind:value={initSecretValue}
+                  oninput={() => (initCopied = false)}
+                  disabled={initing}
+                />
+                <button type="button" onclick={generateInit} disabled={initing}>{$t('backup_secret_generate')}</button>
+                <button type="button" onclick={copyInitSecret} disabled={initing || !initSecretValue}>
+                  {initCopied ? $t('copied') : $t('copy')}
+                </button>
+              </div>
+              {#if initTooShort}<p class="err at-form">{$t('backup_secret_too_short')}</p>{/if}
+              <input
+                type="password"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder={$t('backup_secret_repeat_placeholder')}
+                aria-label={$t('backup_secret_repeat_placeholder')}
+                bind:value={initRepeat}
                 disabled={initing}
               />
-              <button type="button" onclick={generateInit} disabled={initing}>{$t('backup_secret_generate')}</button>
-              <button type="button" onclick={copyInitSecret} disabled={initing || !initSecretValue}>
-                {initCopied ? $t('copied') : $t('copy')}
+              {#if initMismatch}<p class="err at-form">{$t('backup_secret_mismatch')}</p>{/if}
+              <label class="check">
+                <input type="checkbox" bind:checked={initSaved} disabled={initing} />
+                {$t('backup_init_saved', { name: secretName })}
+              </label>
+              <button class="go" type="submit" disabled={!canInit}>
+                {initing ? $t('backup_init_working') : $t('backup_init_submit')}
               </button>
-            </div>
-            {#if initTooShort}<p class="err at-form">{$t('backup_secret_too_short')}</p>{/if}
-            <input
-              type="password"
-              autocomplete="off"
-              spellcheck="false"
-              placeholder={$t('backup_secret_repeat_placeholder')}
-              aria-label={$t('backup_secret_repeat_placeholder')}
-              bind:value={initRepeat}
-              disabled={initing}
-            />
-            {#if initMismatch}<p class="err at-form">{$t('backup_secret_mismatch')}</p>{/if}
-            <label class="check">
-              <input type="checkbox" bind:checked={initSaved} disabled={initing} />
-              {$t('backup_init_saved', { name: secretName })}
-            </label>
-            <button class="go" type="submit" disabled={!canInit}>
-              {initing ? $t('backup_init_working') : $t('backup_init_submit')}
+            </form>
+            {#if initError}<p class="err at-form">{initError}</p>{/if}
+          {:else}
+            <p class="hint quiet">{$t('backup_init_unsupported')}</p>
+          {/if}
+        </div>
+      {:else if keyUpFront && activeInfo}
+        {@render keyBlock(activeInfo)}
+      {/if}
+    </section>
+  {/if}
+
+  <!-- Your files first: the backend's two sets are apps and user data, and the user
+       data one is not an app — putting it inside the list below would file it under a
+       heading that is a list of apps. -->
+  <UserDataCard data={active.user_data} engine={active.engine} onchanged={loadArchives} />
+
+  <!-- Every backup this engine holds, grouped by app. This list is what an app's own
+       Backups tab cannot be: it reaches the backups of an app that is gone
+       (uninstalling renames the folder, so the tile and its tab disappear with it — and
+       "I uninstalled it and regret it" is the most common reason to want a restore),
+       and it puts the cost on the same screen as the delete button. -->
+  <section class="card">
+    <h4>{$t('backups_stored')}<InfoTip text={$t('backups_stored_hint')} /></h4>
+
+    <!-- What this engine holds, and — only where it is a different number — what that
+         costs on this disk.
+         They are two genuinely different questions for a repository, whose snapshots
+         cost nothing here. For an engine that keeps its archives on this disk they are
+         the same number, and printing it twice beside "free" read as a tautology:
+         "0 B in backups · 0 B on this disk". -->
+    <p class="totals">
+      {$t('backups_total', { used: renderSize(active.total) })}
+      {#if active.total !== active.used}
+        · {$t('backups_local_used', { used: renderSize(active.used) })}
+      {/if}
+      {#if free !== null}
+        · {$t('backups_free', { free: renderSize(free) })}
+      {/if}
+    </p>
+
+    {#if !active.apps.length}
+      <p class="empty">{$t('backups_empty')}</p>
+    {:else}
+      {#each active.apps as group (group.app)}
+        <div class="group" class:open={isOpen(group.app)}>
+          <!-- The heading is the control. An app with a nightly schedule accumulates
+               archives faster than anything else on this page, so the list is folded
+               away and the heading carries what the folded rows would have said: how
+               many there are and what they cost. -->
+          <h5>
+            <button
+              type="button"
+              class="group-head"
+              aria-expanded={isOpen(group.app)}
+              onclick={() => toggle(group.app)}
+            >
+              <span class="chev" class:open={isOpen(group.app)} aria-hidden="true">›</span>
+              {#if tileOf.get(group.app)?.icon}
+                <img class="aicon" src={tileOf.get(group.app)?.icon} alt="" />
+              {:else}
+                <span class="aicon blank" aria-hidden="true">{group.app.slice(0, 1).toUpperCase()}</span>
+              {/if}
+              <span class="name">{tileOf.get(group.app)?.name || group.app}</span>
+              {#if group.orphan}
+                <span class="tag" title={$t('backups_orphan_hint')}>{$t('backups_orphan')}</span>
+              {/if}
+              <span class="count">{$t('backups_count', { count: String(group.backups.length) })}</span>
+              <span class="size">{renderSize(group.total)}</span>
             </button>
-          </form>
-          {#if initError}<p class="err at-form">{initError}</p>{/if}
-        {:else}
-          <p class="hint quiet">{$t('backup_init_unsupported')}</p>
+          </h5>
+          {#if isOpen(group.app)}
+            <!-- showEngine is off: this tab is already one engine, so naming it above
+                 every app would repeat the tab label down the page. -->
+            <BackupRows
+              backups={group.backups}
+              showEngine={false}
+              {busy}
+              onrestore={(b) => restore(group.app, b)}
+              ondelete={(b) => remove(group.app, b)}
+            />
+          {/if}
+        </div>
+      {/each}
+    {/if}
+  </section>
+
+  <!-- ── This destination's settings, folded ──────────────────────────────────────
+       What the destination is, what goes to it, how long it keeps things and its key:
+       set once, rarely revisited, and in words an owner need not know. -->
+  <details class="card advanced" bind:open={settingsOpen}>
+    <summary>
+      <span class="caret" aria-hidden="true">›</span>
+      {$t('backup_settings_for', { name: label(active.engine, active.name) })}
+    </summary>
+    <div class="adv">
+      {#if activeInfo?.approved && !activeInfo.needs_approval}
+        <p class="hint quiet">
+          {$t('backup_approved_fact', { image: activeInfo.approved })}
+          <button
+            class="ghost"
+            onclick={() => {
+              if (switchesOffLast(activeInfo.id) && !confirm($t('backup_confirm_last_off'))) return
+              setApproved(activeInfo.id, false)
+            }}
+            disabled={approving}
+          >
+            {$t('backup_approve_revoke')}
+          </button>
+        </p>
+        {#if approveError}<p class="err at-form">{approveError}</p>{/if}
+      {/if}
+
+      <dl class="props">
+        <div>
+          <dt>{$t('backup_prop_survives')}</dt>
+          <dd>{active.offsite ? $t('backup_survives_yes') : $t('backup_survives_no')}</dd>
+        </div>
+        <div>
+          <dt>{$t('backup_prop_encryption')}{#if activeInfo?.encrypted}<InfoTip text={$t('backup_info_encryption')} />{/if}</dt>
+          <dd>
+            <!-- Three states, not two. "Not encrypted" is true of the local engine and
+                 false of a repository engine that merely has no repository yet — saying
+                 it of the second is the kind of wrong that stops someone setting one up. -->
+            {#if !activeInfo?.encrypted}{$t('backup_encrypted_no')}
+            {:else if activeInfo.has_key}{$t('backup_encrypted_yes')}
+            {:else}{$t('backup_encrypted_no_key')}{/if}
+          </dd>
+        </div>
+        {#if activeInfo?.storage_url}
+          <div>
+            <dt>{$t('backup_prop_storage')}<InfoTip text={$t('backup_info_storage')} /></dt>
+            <dd>
+              {activeInfo.name ?? active.engine} ·
+              <a href={activeInfo.storage_url} target="_blank" rel="noopener noreferrer">{$t('backup_storage_link')}</a>
+            </dd>
+          </div>
         {/if}
+      </dl>
+
+      <!-- Whether this engine is used. One switch rather than the single "default engine"
+           picker, and then the per-trigger ticks, it replaced: a backup lands in every
+           enabled destination, and an enabled destination takes everything — the nightly
+           run, the backup before an app update, and an uninstall's archive. The local disk
+           is a destination like the others and switches off the same way.
+
+           Setting it anywhere takes the box off the setting it was provisioned with, so an
+           engine that has never been configured shows the fallback it is actually running
+           on rather than an unticked box that would read as "nothing goes here". -->
+      <h4>{$t('backup_prop_receives')}</h4>
+      {#if conf && activeInfo}
+        <label class="check">
+          <input
+            type="checkbox"
+            checked={activeInfo.enabled}
+            disabled={busy}
+            onchange={(e) => {
+              const box = e.currentTarget
+              if (!box.checked && switchesOffLast(activeInfo.id) && !confirm($t('backup_confirm_last_off'))) {
+                box.checked = true
+                return
+              }
+              commitEnabled(activeInfo.id, box.checked)
+            }}
+          />
+          {$t('backup_enabled_label')}
+        </label>
+        <p class="hint quiet at-control">{$t('backup_enabled_hint')}</p>
+        {#if !activeInfo.enabled}
+          <p class="note at-control">{$t('backup_receives_nothing')}</p>
+        {/if}
+      {/if}
+
+      <!-- Retention, per engine and in one vocabulary.
+           There used to be four numbers for the box: three tiers that were handed to a
+           repository's own policy engine and did nothing at all on a box without one,
+           and a fourth ("copies on this disk") that was the only one doing any work.
+           Same control now, resolved for whichever engine's tab you are in — and the
+           tier modes are simply absent where the storage keeps full copies. -->
+      <h4>{$t('backup_retention')}</h4>
+      <p class="hint">
+        {activeInfo?.retention?.self_expiring
+          ? $t('backup_retention_by_engine')
+          : $t('backup_retention_by_maison')}
+      </p>
+
+      {#if conf && activeInfo}
+        <label class="row">
+          <span>{$t('backup_retention_mode')}</span>
+          <select
+            value={shownMode}
+            disabled={busy || !!activeInfo.retention?.locked?.includes('mode')}
+            onchange={(e) => setMode(activeInfo.id, e.currentTarget.value)}
+          >
+            {#each modes as m (m)}
+              <option value={m}>{$t(`backup_mode_${m}`)}</option>
+            {/each}
+          </select>
+        </label>
+
+        {#if shownMode === 'custom'}
+          <div class="tiers">
+            {#each ['daily', 'weekly', 'monthly'] as tier (tier)}
+              <label>
+                <span>{$t(`backup_keep_${tier}`)}</span>
+                <input
+                  type="number"
+                  min="0"
+                  value={keepOf[tier as 'daily' | 'weekly' | 'monthly']}
+                  disabled={busy}
+                  onchange={(e) =>
+                    commitEngine(activeInfo.id, {
+                      keep: { ...keepOf, [tier]: Number(e.currentTarget.value) },
+                    })}
+                />
+              </label>
+            {/each}
+          </div>
+        {:else if shownMode === 'count'}
+          <label class="row">
+            <span>{$t('backup_keep_count')}</span>
+            <input
+              type="number"
+              min="1"
+              value={activeInfo.retention?.count ?? 2}
+              disabled={busy}
+              onchange={(e) => commitEngine(activeInfo.id, { count: Number(e.currentTarget.value) })}
+            />
+          </label>
+        {:else if shownMode === 'age'}
+          <label class="row">
+            <span>{$t('backup_keep_age')}</span>
+            <input
+              type="number"
+              min="1"
+              value={activeInfo.retention?.max_age_days ?? 30}
+              disabled={busy}
+              onchange={(e) =>
+                commitEngine(activeInfo.id, { max_age_days: Number(e.currentTarget.value) })}
+            />
+          </label>
+        {/if}
+
+        <!-- Whose number this is. A value the deployment chose, presented as though the
+             user had typed it, is a value they will not think to question. -->
+        {#if inherited}
+          <p class="hint quiet">
+            {$t(`backup_retention_from_${activeInfo.retention?.source ?? 'default'}`)}
+          </p>
+        {/if}
+      {/if}
+
+
+      {#if activeInfo?.encrypted && !activeInfo.needs_recovery && !activeInfo.setup_url && !activeInfo.needs_secret && !keyUpFront}
+        {@render keyBlock(activeInfo)}
+      {/if}
+
+      <div class="actions">
+        <button class="ghost" onclick={rescan} disabled={busy}>{$t('backup_engines_rescan')}</button>
       </div>
-    {:else if activeInfo?.encrypted}
+    </div>
+  </details>
+{/if}
+
+<!-- The key of an encrypted destination: up front while no copy has left the box,
+     in the settings fold after. -->
+{#snippet keyBlock(info: EngineInfo)}
       <h4>{secretName}</h4>
       <p class="hint">{$t('backup_key_hint')}</p>
       <div class="actions">
         <!-- Showing it first, mailing it second: reading the key off the screen keeps
              it on the box, where mailing it puts a plaintext secret in an inbox. Both
              are offered because the mail is the copy that survives losing the box. -->
-        <button onclick={() => toggleKey(activeInfo.id)} disabled={keyBusy || !activeInfo.has_key}>
-          {key && keyFor === activeInfo.id ? $t('backup_key_hide') : $t('backup_key_show')}
+        <button onclick={() => toggleKey(info.id)} disabled={keyBusy || !info.has_key}>
+          {key && keyFor === info.id ? $t('backup_key_hide') : $t('backup_key_show')}
         </button>
-        <button onclick={() => sendKey(activeInfo.id)} disabled={keyBusy || !activeInfo.has_key}>
+        <button onclick={() => sendKey(info.id)} disabled={keyBusy || !info.has_key}>
           {$t('backup_key_send')}
         </button>
       </div>
       <!-- Why the buttons are dead, rather than leaving them dead and unexplained. -->
-      {#if !activeInfo.has_key}
+      {#if !info.has_key}
         <p class="hint quiet">{$t('backup_key_absent')}</p>
       {/if}
 
-      {#if key && keyFor === activeInfo.id}
+      {#if key && keyFor === info.id}
         <div class="key">
           <code>{key}</code>
           <button onclick={copyKey}>{copied ? $t('copied') : $t('copy')}</button>
@@ -1270,13 +1447,13 @@
            it is stated either way rather than only when reassuring. -->
       <p class="hint key-state">
         {#if keyNote}{keyNote}
-        {:else if activeInfo.secret_sent?.held_by_user}{$t('backup_key_held_by_user')}
-        {:else if activeInfo.secret_sent}
-          {$t('backup_key_sent_on', { when: keySentAt, to: activeInfo.secret_sent.to ?? '' })}
-        {:else if activeInfo.has_key}{$t('backup_key_never_sent')}{/if}
+        {:else if info.secret_sent?.held_by_user}{$t('backup_key_held_by_user')}
+        {:else if info.secret_sent}
+          {$t('backup_key_sent_on', { when: keySentAt, to: info.secret_sent.to ?? '' })}
+        {:else if info.has_key}{$t('backup_key_never_sent')}{/if}
       </p>
 
-      {#if activeInfo.can_change_secret && activeInfo.has_key}
+      {#if info.can_change_secret && info.has_key}
         <details class="change-secret" bind:open={changeOpen} ontoggle={() => !changeOpen && resetChange()}>
           <summary>{$t('backup_secret_change', { name: secretName })}</summary>
           <!-- Said plainly, because both halves surprise people: nothing old is lost, and
@@ -1287,7 +1464,7 @@
             class="recover-form change-form"
             onsubmit={(e) => {
               e.preventDefault()
-              changeSecret(activeInfo.id)
+              changeSecret(info.id)
             }}
           >
             <div class="key">
@@ -1328,79 +1505,7 @@
           {#if changeError}<p class="err at-form">{changeError}</p>{/if}
         </details>
       {/if}
-    {/if}
-  </section>
-
-  <!-- Your files first: the backend's two sets are apps and user data, and the user
-       data one is not an app — putting it inside the list below would file it under a
-       heading that is a list of apps. -->
-  <UserDataCard data={active.user_data} engine={active.engine} onchanged={loadArchives} />
-
-  <!-- Every backup this engine holds, grouped by app. This list is what an app's own
-       Backups tab cannot be: it reaches the backups of an app that is gone
-       (uninstalling renames the folder, so the tile and its tab disappear with it — and
-       "I uninstalled it and regret it" is the most common reason to want a restore),
-       and it puts the cost on the same screen as the delete button. -->
-  <section class="card">
-    <h4>{$t('backups_stored')}</h4>
-
-    <!-- What this engine holds, and — only where it is a different number — what that
-         costs on this disk.
-         They are two genuinely different questions for a repository, whose snapshots
-         cost nothing here. For an engine that keeps its archives on this disk they are
-         the same number, and printing it twice beside "free" read as a tautology:
-         "0 B in backups · 0 B on this disk". -->
-    <p class="totals">
-      {$t('backups_total', { used: renderSize(active.total) })}
-      {#if active.total !== active.used}
-        · {$t('backups_local_used', { used: renderSize(active.used) })}
-      {/if}
-      {#if free !== null}
-        · {$t('backups_free', { free: renderSize(free) })}
-      {/if}
-    </p>
-
-    {#if !active.apps.length}
-      <p class="empty">{$t('backups_empty')}</p>
-    {:else}
-      {#each active.apps as group (group.app)}
-        <div class="group" class:open={isOpen(group.app)}>
-          <!-- The heading is the control. An app with a nightly schedule accumulates
-               archives faster than anything else on this page, so the list is folded
-               away and the heading carries what the folded rows would have said: how
-               many there are and what they cost. -->
-          <h5>
-            <button
-              type="button"
-              class="group-head"
-              aria-expanded={isOpen(group.app)}
-              onclick={() => toggle(group.app)}
-            >
-              <span class="chev" class:open={isOpen(group.app)} aria-hidden="true">›</span>
-              <span class="name">{group.app}</span>
-              {#if group.orphan}
-                <span class="tag" title={$t('backups_orphan_hint')}>{$t('backups_orphan')}</span>
-              {/if}
-              <span class="count">{$t('backups_count', { count: String(group.backups.length) })}</span>
-              <span class="size">{renderSize(group.total)}</span>
-            </button>
-          </h5>
-          {#if isOpen(group.app)}
-            <!-- showEngine is off: this tab is already one engine, so naming it above
-                 every app would repeat the tab label down the page. -->
-            <BackupRows
-              backups={group.backups}
-              showEngine={false}
-              {busy}
-              onrestore={(b) => restore(group.app, b)}
-              ondelete={(b) => remove(group.app, b)}
-            />
-          {/if}
-        </div>
-      {/each}
-    {/if}
-  </section>
-{/if}
+{/snippet}
 
 <!-- After a recovery, one question before anything else happens: the box was just
      reinstalled, its apps are probably empty, and the next nightly run would save that.
@@ -1437,41 +1542,137 @@
     max-width: 46rem;
     margin-bottom: 1rem;
   }
-  .card,
-  .state {
-    max-width: 46rem;
-  }
   .card {
+    box-sizing: border-box;
+    max-width: 46rem;
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: 12px;
     padding: 1rem 1.25rem;
+    color: var(--text);
   }
   .card + .card {
     margin-top: 1rem;
   }
 
-  /* The protection band. No card and no border: it is a verdict about the page, not
-     another panel competing with the ones below it. */
-  .state {
-    margin-bottom: 1.5rem;
+  /* The status line (docs/ux.md): the tone colours the dot and the card's left edge,
+     so the verdict reads before a word of it does. */
+  .status {
+    --tone: var(--grey-600);
+    border-left: 4px solid var(--tone);
   }
-  .verdict {
-    margin: 0 0 0.6rem;
+  .status.ok {
+    --tone: var(--dot-ok);
+  }
+  .status.warn {
+    --tone: var(--progress-backup);
+  }
+  .status.bad {
+    --tone: var(--red);
+  }
+  .sline {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin-bottom: 0.75rem;
+  }
+  .sdot {
+    flex: none;
+    width: 0.7rem;
+    height: 0.7rem;
+    border-radius: 50%;
+    background: var(--tone);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--tone) 20%, transparent);
+  }
+  .stext {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    font-size: 0.85rem;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .stext strong {
     font-size: 0.95rem;
-    font-weight: 600;
     line-height: 1.4;
     color: var(--text);
   }
-  .verdict.bad {
-    color: var(--red);
+  .status .engines {
+    padding-left: 1.45rem;
   }
-  .verdict.warn {
-    color: var(--orange);
+  .status .next,
+  .status .actions {
+    margin-left: 1.45rem;
   }
-  .verdict.checking {
+
+  /* What the owner has to do for this destination, ahead of its backups. */
+  .attention {
+    border-left: 4px solid var(--progress-backup);
+    /* The card after it is UserDataCard's, which `.card + .card` cannot reach. */
+    margin-bottom: 1rem;
+  }
+  .attention .recovery {
+    margin-top: 0;
+  }
+  .attention .approval + .recovery {
+    margin-top: 1.25rem;
+  }
+
+  /* One line: the switch, the sentence and the time it runs at. */
+  .sched {
+    flex-wrap: wrap;
+  }
+  .sched .check {
+    margin: 0;
+  }
+
+  /* The destination's settings fold. */
+  .advanced {
+    padding: 0;
+  }
+  .advanced > summary {
+    list-style: none;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.8rem 1.25rem;
+    font-size: 0.88rem;
+    font-weight: 600;
     color: var(--text-muted);
-    font-weight: 400;
+    cursor: pointer;
+    user-select: none;
+  }
+  .advanced > summary::-webkit-details-marker {
+    display: none;
+  }
+  .caret {
+    display: inline-block;
+    width: 0.75rem;
+    transition: transform 0.12s ease;
+  }
+  .advanced[open] > summary .caret {
+    transform: rotate(90deg);
+  }
+  .adv {
+    padding: 0 1.25rem 1.1rem;
+  }
+
+  /* The app's tile icon on its backup group. */
+  .aicon {
+    flex: none;
+    width: 1.6rem;
+    height: 1.6rem;
+    object-fit: contain;
+    -webkit-mask: var(--squircle) center / contain no-repeat;
+    mask: var(--squircle) center / contain no-repeat;
+  }
+  .aicon.blank {
+    display: grid;
+    place-items: center;
+    background: var(--surface-3);
+    color: var(--text-muted);
+    font-size: 0.75rem;
+    font-weight: 600;
   }
 
   /* One row per destination. A list rather than a grid of figures, because the unit

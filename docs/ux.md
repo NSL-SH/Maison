@@ -6,9 +6,14 @@ project is. The technical facts still matter, both to the person who helps that
 owner and to an owner who does know, so they stay in the page. They come
 second.
 
-This applies to every Maison page. Pages are being moved to it one by one; Settings ›
-Single sign-on (`web/src/lib/components/settings/SsoSection.svelte`) is the first
-one built this way and is the model to copy.
+This applies to every Maison page. Pages are being moved to it one by one. Built this
+way so far, and the models to copy:
+
+- Settings › Single sign-on (`web/src/lib/components/settings/SsoSection.svelte`): a
+  list of items with a switch each, and a configuration form.
+- Settings › Backups (`web/src/lib/components/settings/BackupsSection.svelte`): a
+  status with several sources (one row per destination), owner tasks that block
+  everything else, and settings per tab.
 
 ## Two layers
 
@@ -18,10 +23,17 @@ one built this way and is the model to copy.
   words and, when needed, a second sentence that says what this means for the
   owner ("Apps may not let you sign in"). Green when it works, amber when it works
   but something needs a look, red when it is broken, grey when it is off.
+  Amber also covers a risk that is not a failure: backups that succeed but can only
+  be read with a key no copy of which has left the box are not green.
 - **What is it about?** The things the owner knows by name: their apps, with the
   app's icon and name, never a project id or a container name.
 - **What can I do?** The few actions an owner actually takes: an On/Off switch, Sign
-  out, Manage accounts. As buttons, not links in a table.
+  out, Manage accounts, Back up now, Restore. As buttons, not links in a table.
+- **What must I do?** A step only the owner can take, without which nothing works
+  (enter the backup key on a rebuilt box, choose a password, approve an engine, save
+  a key that exists nowhere else), gets its own card at the top of the section it
+  belongs to, with an amber left edge, above the section's content. It is not left
+  in a settings fold for the owner to find.
 
 **Layer 2: how it works.** One click away, folded by default.
 
@@ -49,13 +61,20 @@ A fold opens without a click when:
 A fold the owner opened or closed by hand stays as they left it while the page is
 open.
 
+The other way round, a block that the owner's own action would move back into
+layer 2 stays where it is for the rest of the visit. Mailing the backup key ends the
+risk that put the key card up front; moving the card into the fold at that moment
+would take the "sent to …" receipt with it.
+
 ## Writing for layer 1
 
 - Say what the owner sees, not what the system does: "Can't reach the sign-in
   service", not "Discovery does not answer".
 - No protocol names, RFC numbers or field names. Those belong in layer 2, where
   they are useful.
-- One sentence, two at most. If it needs a paragraph, the paragraph goes in layer 2.
+- One sentence, two at most. If it needs a paragraph, the paragraph goes in layer 2,
+  or in an `InfoTip` beside the heading it explains (how the nightly run works, what
+  a backup is and is not).
 - Status words are short and the same everywhere: *Connected*, *Problem*, *Off*,
   *Not connected yet*.
 
@@ -71,6 +90,10 @@ open.
   row: the owner turned the switch, so they must see what it asked and what it did,
   even with the row folded.
 - Advanced: a native `<details>` bound to a state, so the page can open it
-  (`bind:open`).
+  (`bind:open`). Style its own summary as `.advanced > summary`: a fold may hold a
+  smaller fold of its own (Change the key), and a descendant selector restyles that
+  one too and hides its arrow.
+- A child component's card (`UserDataCard`) is not reached by `.card + .card` in
+  the parent's scoped CSS: space the card before it explicitly.
 - Use the theme tokens (`--text`, `--text-muted`, `--border`, `--surface-*`) rather
   than literal colours, so the page reads in both themes.
