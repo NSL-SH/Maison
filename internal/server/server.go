@@ -1156,6 +1156,9 @@ func (s *Server) watchDocker() {
 			if ev.Action == "oom" {
 				s.oom.record(ev.Project)
 			}
+			if !changesApps(ev.Action) {
+				return
+			}
 			select {
 			case trigger <- struct{}{}:
 			default:
@@ -1178,6 +1181,21 @@ func (s *Server) watchDocker() {
 			s.rescanEngines()
 		}
 	}()
+}
+
+// changesApps reports whether a container event can change anything the rebuild after
+// it reads: the app list, a tile's state or health, an engine descriptor.
+//
+// exec_create, exec_start and exec_die cannot. They are a command run inside a running
+// container — every healthcheck probe is one, and so is every backup-engine verb — and
+// they are nearly all a box emits: 157 of 161 container events in a minute on
+// holyhorse (2026-12-04), about two and a half a second. Each one used to retire the
+// container listing, re-read every app's compose to rebuild and push the app list, and
+// rescan the engine descriptors, which kept an idle Maison at 10–15 % of a core.
+// A probe that changes an app's health is reported apart, as health_status, and still
+// counts.
+func changesApps(action string) bool {
+	return !strings.HasPrefix(action, "exec_")
 }
 
 // updateBackupErr translates the apps package's refusals for an update's backup into
