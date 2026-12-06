@@ -126,10 +126,12 @@
           class:working={acting?.key === rowKey(b)}
         >
           <span class="when">{renderStamp(b.stamp)}</span>
-          <!-- Both surfaces that use this component fetch measured lists, so the size
-               is always real — including 0 B, which is itself worth showing. -->
+          <!-- A local archive is measured, so its size is real — 0 B included, which is
+               itself worth showing. An engine's backup carries what the engine reported,
+               and 0 there means "it did not say" (docs/protocol.md: "0 if the engine
+               cannot say cheaply"), so no size is shown rather than a false 0 B. -->
           <span class="meta">
-            {b.zip ? $t('backup_zip') : $t('backup_folder')} · {renderSize(b.size)}
+            {b.zip ? $t('backup_zip') : $t('backup_folder')}{#if b.size > 0 || b.tier === 'local'} · {renderSize(b.size)}{/if}
           </span>
 
           {#if acting?.key === rowKey(b)}

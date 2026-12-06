@@ -27,6 +27,7 @@
     engine,
     onchanged,
     flat = false,
+    folded = false,
   }: {
     data: UserDataBackups
     /** The engine whose tab this card is in. Restores name it, so a snapshot in an
@@ -36,7 +37,16 @@
     /** A section of the destination's panel rather than a card of its own: the panel
      *  draws the frame, so this one must not draw a second. */
     flat?: boolean
+    /** A row of the destination's list, folded like an app's group: its heading says
+     *  how many backups and how big, and the backups open under it. What the owner has
+     *  to see stays out of the fold: an interrupted restore, a running one, the reason
+     *  the box cannot back files up, an error. */
+    folded?: boolean
   } = $props()
+
+  /** The owner's own open/close. Null: folded, unless an interrupted restore needs the
+   *  rows to be run again from. */
+  let openState = $state<boolean | null>(null)
 
   // Which backup is being restored, and how. Null means the picker is closed — the
   // destructive option is never one stray click away.
@@ -50,6 +60,8 @@
   // are what this card shows when *nothing* is running, and they come with the list.
   const restore = $derived($backupLive?.restore.running ? $backupLive.restore : data.restore)
   const restoring = $derived(restore.running)
+
+  const expanded = $derived(!folded || (openState ?? !!restore.interrupted))
 
   /** "4.2 GB of 11 GB · 38 MB/s · about 3 min left", from whatever is known. A
    *  restore of this set is the longest thing Maison does, and it used to report one
@@ -95,9 +107,29 @@
   }
 </script>
 
-<section class="card" class:flat>
-  <h4>{$t('user_data')}</h4>
-  <p class="hint">{$t('user_data_hint', { source: data.source })}</p>
+<section class="card" class:flat class:folded class:open={expanded}>
+  {#if folded}
+    <h5>
+      <button type="button" class="group-head" aria-expanded={expanded} onclick={() => (openState = !expanded)}>
+        <span class="chev" class:open={expanded} aria-hidden="true">›</span>
+        <span class="aicon folder" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.6l2 2h8.4A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg>
+        </span>
+        <span class="name">{$t('user_data')}</span>
+        {#if data.available}
+          <span class="count">{$t('user_data_count', { count: String(data.backups.length) })}</span>
+        {/if}
+        <!-- No size where the engine gives none: "0 B" reads as "nothing of mine is in
+             there", when it only means the engine did not say. -->
+        {#if data.size > 0}<span class="size">{renderSize(data.size)}</span>{/if}
+      </button>
+    </h5>
+  {:else}
+    <h4>{$t('user_data')}</h4>
+  {/if}
+  {#if expanded}
+    <p class="hint">{$t('user_data_hint', { source: data.source })}</p>
+  {/if}
 
   <!-- An interrupted in-place restore outlives the process that started it, so this is
        read from a marker on disk rather than from anything in memory. It is the first
@@ -114,7 +146,7 @@
 
   {#if !data.available}
     <p class="warn">{data.reason}</p>
-  {:else}
+  {:else if !folded}
     <p class="totals">
       {#if data.size > 0}
         {$t('user_data_size', { size: renderSize(data.size) })} ·
@@ -139,16 +171,16 @@
 
   {#if error}<p class="err">{error}</p>{/if}
 
-  {#if data.available && !data.backups.length}
+  {#if expanded && data.available && !data.backups.length}
     <p class="empty">{$t('user_data_empty')}</p>
   {/if}
 
-  {#if data.backups.length}
+  {#if expanded && data.backups.length}
     <ul class="rows">
       {#each data.backups as b (b.name)}
         <li class="row" class:asking={picked?.backup.name === b.name}>
           <span class="when">{renderStamp(b.stamp)}</span>
-          <span class="meta">{renderSize(b.size)}</span>
+          <span class="meta">{b.size > 0 ? renderSize(b.size) : ''}</span>
 
           {#if picked?.backup.name === b.name}
             <div class="choice">
@@ -258,6 +290,77 @@
     font-size: 0.95rem;
     font-weight: 600;
     color: var(--text);
+  }
+
+  /* Folded: the same row as an app's backup group in BackupsSection, so "Your files"
+     and the apps under it read as one list. */
+  .card.folded.open {
+    margin-bottom: 1.4rem;
+  }
+  h5 {
+    margin: 0;
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .group-head {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    width: 100%;
+    margin: 0;
+    padding: 0.4rem 0.1rem;
+    border: 0;
+    background: none;
+    font: inherit;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .group-head:hover .name {
+    text-decoration: underline;
+  }
+  .group-head:focus-visible {
+    outline: 2px solid var(--border-strong);
+    outline-offset: 2px;
+    border-radius: 5px;
+  }
+  .chev {
+    display: inline-block;
+    width: 0.75rem;
+    flex: none;
+    color: var(--text-muted);
+    transition: transform 0.12s ease;
+  }
+  .chev.open {
+    transform: rotate(90deg);
+  }
+  .aicon.folder {
+    flex: none;
+    width: 1.6rem;
+    height: 1.6rem;
+    display: grid;
+    place-items: center;
+    background: var(--surface-3);
+    color: var(--text-muted);
+    -webkit-mask: var(--squircle) center / contain no-repeat;
+    mask: var(--squircle) center / contain no-repeat;
+  }
+  .count {
+    margin-left: auto;
+    font-size: 0.8rem;
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-muted);
+  }
+  .size {
+    font-size: 0.8rem;
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-muted);
+  }
+  .card.folded.open > .hint {
+    margin: 0.2rem 0 0.6rem 2.35rem;
   }
   .hint,
   .empty {

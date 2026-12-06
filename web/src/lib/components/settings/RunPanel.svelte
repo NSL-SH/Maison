@@ -10,7 +10,9 @@
    *
    * The plan now arrives before the first target starts, so the list below is complete
    * from the moment the button is pressed: finished targets keep their result, the
-   * running one is expanded, and the rest are visibly waiting. Three things are worth
+   * running one is expanded, and the rest are visibly waiting. The list is folded behind
+   * a one-line summary, though, except for the running target and the failed ones; see
+   * "Folded by default" below. Three things are worth
    * more than the numbers:
    *
    *  - The app's own name and icon, resolved here from the app list, because "immich"
@@ -95,32 +97,79 @@
   // where the terabytes are — to make a number that is still an estimate. Counting is
   // honest about what it is.
   const overall = $derived(targets.length ? (done / targets.length) * 100 : 0)
+
+  // ── Folded by default (docs/ux.md, two layers) ─────────────────────────────────
+  // A box with forty apps made this a forty-row list, open, at the top of the page,
+  // after every run — and on a good night every row said the same thing as the status
+  // line above it. So the head is the summary, and the list is one click away. What
+  // stays out of the fold is what the owner has to see: the target running now (and,
+  // while it syncs, that the app is stopped) and every target that failed.
+  const saved = $derived(targets.filter((tg) => tg.status === 'done').length)
+  const failed = $derived(targets.filter((tg) => tg.status === 'failed').length)
+  const skipped = $derived(targets.filter((tg) => tg.status === 'skipped').length)
+  const waiting = $derived(targets.length - done - (run.running ? targets.filter((tg) => tg.status === 'running').length : 0))
+
+  /** The owner's own open/close, for the rest of the visit. Null: the default. */
+  let expanded = $state<boolean | null>(null)
+  const open = $derived(expanded ?? false)
+
+  /** What shows with the list folded. */
+  const always = (tg: TargetState) => tg.status === 'running' || tg.status === 'failed'
+  const shown = $derived(open ? targets : targets.filter(always))
+  const hidden = $derived(targets.length - shown.length)
+
+  const title = $derived.by(() => {
+    if (run.running) return $t('backup_run_progress', { done: String(done), total: String(targets.length) })
+    if (failed > 0) return $t('backup_run_failed_n', { failed: String(failed), total: String(targets.length) })
+    return $t('backup_run_saved', { done: String(saved), total: String(targets.length) })
+  })
+
+  /** "12 done · 23 waiting", while it runs; "2 skipped" after, when there were any. */
+  const counts = $derived.by(() => {
+    const bits: string[] = []
+    if (run.running) {
+      bits.push($t('backup_run_done_n', { count: String(done) }))
+      if (waiting > 0) bits.push($t('backup_run_waiting_n', { count: String(waiting) }))
+    } else if (skipped > 0) {
+      bits.push($t('backup_run_skipped_n', { count: String(skipped) }))
+    }
+    return bits.join(' · ')
+  })
   const elapsed = $derived.by(() => {
     void now // re-read on every tick
     return renderElapsed(run.started, run.running ? undefined : run.finished)
   })
 </script>
 
-<div class="run" class:live={run.running}>
-  <div class="head">
-    <strong>
-      {run.running
-        ? $t('backup_run_progress', { done: String(done), total: String(targets.length) })
-        : run.failures > 0
-          ? $t('backup_last_run_failed')
-          : $t('backup_last_run_ok')}
-    </strong>
+<div class="run" class:live={run.running} class:bad={!run.running && failed > 0}>
+  <!-- The head is the fold's control, the whole row of it: the count it shows is the
+       reason to open the list. -->
+  <button
+    type="button"
+    class="head"
+    aria-expanded={open}
+    disabled={!targets.length}
+    onclick={() => (expanded = !open)}
+  >
+    {#if targets.length}
+      <span class="chev" class:open aria-hidden="true">›</span>
+    {/if}
+    <span class="mark lead" aria-hidden="true">
+      {#if run.running}▸{:else if failed > 0}!{:else}✓{/if}
+    </span>
+    <strong>{title}</strong>
+    {#if counts}<span class="counts">{counts}</span>{/if}
     {#if elapsed}
       <span class="elapsed">{$t('backup_elapsed', { time: elapsed })}</span>
     {/if}
-  </div>
+  </button>
 
   {#if run.running}
     <div class="bar overall"><div class="fill" style="width:{overall}%"></div></div>
   {/if}
 
-  <ul class="targets">
-    {#each targets as tg (tg.id)}
+  <ul class="targets" class:empty={!shown.length}>
+    {#each shown as tg (tg.id)}
       <li class="target {tg.status}">
         <div class="row">
           <span class="mark" aria-hidden="true">
@@ -185,6 +234,14 @@
       </li>
     {/each}
   </ul>
+
+  <!-- Said rather than implied: a folded list that shows two failures must not read as
+       a run of two apps. -->
+  {#if !open && hidden > 0 && shown.length > 0}
+    <button type="button" class="more" onclick={() => (expanded = true)}>
+      {$t('backup_run_show_all', { count: String(targets.length) })}
+    </button>
+  {/if}
 </div>
 
 <style>
@@ -194,18 +251,76 @@
     padding: 0.75rem 0.9rem;
     margin: 0 0 1rem;
   }
+  /* The summary row is the fold's toggle: whole row, like a backup group's heading. */
   .head {
     display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 0.75rem;
+    align-items: center;
+    gap: 0.5rem;
+    width: 100%;
+    margin: 0;
+    padding: 0.1rem 0;
+    border: 0;
+    background: none;
+    font: inherit;
     font-size: 0.9rem;
-    margin-bottom: 0.5rem;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
   }
-  .elapsed {
+  .head:disabled {
+    cursor: default;
+  }
+  .head:not(:disabled):hover strong {
+    text-decoration: underline;
+  }
+  .head:focus-visible {
+    outline: 2px solid var(--border-strong);
+    outline-offset: 2px;
+    border-radius: 5px;
+  }
+  .chev {
+    display: inline-block;
+    width: 0.75rem;
+    flex: none;
+    color: var(--text-muted);
+    transition: transform 0.12s ease;
+  }
+  .chev.open {
+    transform: rotate(90deg);
+  }
+  .mark.lead {
+    color: var(--green, #3fb950);
+  }
+  .run.live .mark.lead {
+    color: var(--primary);
+  }
+  .run.bad .mark.lead {
+    color: var(--red);
+  }
+  .counts {
     font-size: 0.8rem;
     color: var(--text-muted);
     font-variant-numeric: tabular-nums;
+  }
+  .elapsed {
+    margin-left: auto;
+    font-size: 0.8rem;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .targets.empty {
+    display: none;
+  }
+  .more {
+    margin: 0.35rem 0 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    font-size: 0.8rem;
+    color: var(--text-muted);
+    cursor: pointer;
+    text-decoration: underline;
   }
   .bar {
     height: 4px;
@@ -214,7 +329,7 @@
     overflow: hidden;
   }
   .bar.overall {
-    margin-bottom: 0.7rem;
+    margin: 0.5rem 0 0.2rem;
   }
   .fill {
     height: 100%;
@@ -237,7 +352,7 @@
   }
   .targets {
     list-style: none;
-    margin: 0;
+    margin: 0.4rem 0 0;
     padding: 0;
   }
   .target {

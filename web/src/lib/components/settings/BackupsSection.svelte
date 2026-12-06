@@ -810,9 +810,29 @@
   // something the owner already decided to remove, and clearing them is one decision,
   // per app or for all of them at once. Always in ONE destination: the tab's.
 
-  const installedGroups = $derived(active?.apps.filter((g) => !g.orphan) ?? [])
+  const allInstalled = $derived(active?.apps.filter((g) => !g.orphan) ?? [])
   const orphanGroups = $derived(active?.apps.filter((g) => g.orphan) ?? [])
   const orphanTotal = $derived(orphanGroups.reduce((n, g) => n + g.total, 0))
+
+  // --- finding one app in a long list -------------------------------------------
+  //
+  // Folded, forty apps are still forty heading rows. Past a handful the list gets a
+  // filter (by the name the owner knows) and a sort: by name to find one, by size to
+  // see what fills the storage. Below the threshold both are noise and are not drawn.
+  const FIND_AT = 8
+  let query = $state('')
+  let sortBy = $state<'name' | 'size'>('name')
+  const findable = $derived((active?.apps.length ?? 0) > FIND_AT)
+
+  function arrange<T extends { app: string; total: number }>(groups: T[]): T[] {
+    const q = query.trim().toLowerCase()
+    const hit = q ? groups.filter((g) => appName(g.app).toLowerCase().includes(q) || g.app.includes(q)) : groups
+    return [...hit].sort((a, b) =>
+      sortBy === 'size' ? b.total - a.total : appName(a.app).localeCompare(appName(b.app)),
+    )
+  }
+  const installedGroups = $derived(arrange(allInstalled))
+  const shownOrphans = $derived(arrange(orphanGroups))
 
   /** Whether another destination holds a backup of app, by the page's own listing. An
    *  engine whose listing failed counts as holding nothing, so this errs towards
@@ -837,6 +857,16 @@
    *  group it would have been shown in. */
   let bulkNote = $state<{ engine: string; text: string; bad: boolean } | null>(null)
   const bulkKey = (app: string) => `${active?.engine ?? ''}:${app}`
+
+  /** The uninstalled apps' block: folded, because it is the part of the page the owner
+   *  visits least, and its heading already says how many and how much. It opens by
+   *  itself while a filter is typed (a match hidden in a fold is no match), and while
+   *  a bulk delete is being confirmed or has just reported. */
+  let orphansOpenState = $state<boolean | null>(null)
+  const orphansOpen = $derived(
+    orphansOpenState ??
+      (!!query.trim() || bulkNote?.engine === active?.engine || (bulkAsk !== '' && bulkAsk.startsWith(bulkKey('')))),
+  )
 
   function askBulk(app: string) {
     bulkAsk = bulkKey(app)
@@ -1163,28 +1193,50 @@
       </div>
     {/if}
 
-    <!-- Your files first: the backend's two sets are apps and user data, and the user
-         data one is not an app — putting it inside the list below would file it under a
-         heading that is a list of apps. -->
-    <div class="psec">
-      <UserDataCard data={active.user_data} engine={active.engine} onchanged={loadArchives} flat />
-    </div>
+    <!-- Every backup this destination holds, as ONE list of folded rows: your files
+         first, then the apps. "Your files" is not an app — the backend refuses to model
+         it as one — so it sits above the apps' subhead rather than under it; but it is
+         drawn as the same row, because to the owner both are "something backed up here,
+         how many copies, how big". It used to be a section of its own, open, with every
+         backup listed, above a list where every app was folded.
 
-    <!-- Every backup this destination holds, grouped by app. This list is what an app's
-         own Backups tab cannot be: it reaches the backups of an app that is gone
-         (uninstalling removes the tile and its tab with it — and "I uninstalled it and
-         regret it" is the most common reason to want a restore), and it puts the cost on
-         the same screen as the delete button. -->
+         The apps' half is what an app's own Backups tab cannot be: it reaches the
+         backups of an app that is gone (uninstalling removes the tile and its tab with
+         it — and "I uninstalled it and regret it" is the most common reason to want a
+         restore), and it puts the cost on the same screen as the delete button. -->
     <div class="psec">
-      <h4>{$t('backups_stored')}<InfoTip text={$t('backups_stored_hint')} /></h4>
+      <h4>{$t('backups_stored_here')}<InfoTip text={$t('backups_stored_hint')} /></h4>
+
+      <UserDataCard data={active.user_data} engine={active.engine} onchanged={loadArchives} flat folded />
+
+      {#if findable}
+        <div class="find">
+          <input
+            type="search"
+            placeholder={$t('backups_find_placeholder')}
+            aria-label={$t('backups_find_placeholder')}
+            bind:value={query}
+          />
+          <label>
+            <span>{$t('backups_sort')}</span>
+            <select bind:value={sortBy}>
+              <option value="name">{$t('backups_sort_name')}</option>
+              <option value="size">{$t('backups_sort_size')}</option>
+            </select>
+          </label>
+        </div>
+      {/if}
 
       {#if !active.apps.length}
+        <h5 class="subhead">{$t('backups_installed')}</h5>
         <p class="empty">{$t('backups_empty')}</p>
       {:else}
-        {#if installedGroups.length}
-          {#if orphanGroups.length}<h5 class="subhead">{$t('backups_installed')}</h5>{/if}
+        {#if allInstalled.length}
+          <h5 class="subhead">{$t('backups_installed')}</h5>
           {#each installedGroups as group (group.app)}
             {@render appGroup(group)}
+          {:else}
+            <p class="empty">{$t('backups_find_none')}</p>
           {/each}
         {/if}
       {/if}
@@ -1192,7 +1244,26 @@
       {#if orphanGroups.length || bulkNote?.engine === active.engine}
         <div class="uninstalled">
           <div class="subhead-row">
-            <h5 class="subhead">{$t('backups_uninstalled')}</h5>
+            <!-- The block's fold. Its heading carries what the folded rows would have
+                 said, like an app's group does; the bulk delete stays beside it, outside
+                 the toggle, so it is never one mis-aimed tap on the heading away. -->
+            <h5 class="subhead">
+              <button
+                type="button"
+                class="block-head"
+                aria-expanded={orphansOpen}
+                disabled={!orphanGroups.length}
+                onclick={() => (orphansOpenState = !orphansOpen)}
+              >
+                {#if orphanGroups.length}<span class="chev" class:open={orphansOpen} aria-hidden="true">›</span>{/if}
+                {$t('backups_uninstalled')}
+                {#if orphanGroups.length}
+                  <span class="block-facts">
+                    {$t('backups_apps_n', { count: String(orphanGroups.length) })} · {renderSize(orphanTotal)}
+                  </span>
+                {/if}
+              </button>
+            </h5>
             {#if orphanGroups.length > 1 && bulkAsk !== bulkKey('*')}
               <button
                 class="btn danger small"
@@ -1208,9 +1279,6 @@
               </button>
             {/if}
           </div>
-          {#if orphanGroups.length}
-            <p class="hint quiet">{$t('backups_uninstalled_hint')}</p>
-          {/if}
 
           {#if bulkAsk === bulkKey('*')}
             {@render bulkConfirm('*', $t('backups_delete_uninstalled_confirm', {
@@ -1223,9 +1291,14 @@
             <p class={bulkNote.bad ? 'err' : 'hint'} role="status">{bulkNote.text}</p>
           {/if}
 
-          {#each orphanGroups as group (group.app)}
-            {@render appGroup(group)}
-          {/each}
+          {#if orphansOpen && orphanGroups.length}
+            <p class="hint quiet">{$t('backups_uninstalled_hint')}</p>
+            {#each shownOrphans as group (group.app)}
+              {@render appGroup(group)}
+            {:else}
+              <p class="empty">{$t('backups_find_none')}</p>
+            {/each}
+          {/if}
         </div>
       {/if}
     </div>
@@ -1901,6 +1974,55 @@
   }
   .uninstalled > .hint {
     margin: 0.2rem 0 0.6rem;
+  }
+  /* The Uninstalled block's heading is its fold: the subhead's look, a button's hit
+     target, and the count and size in the muted figures an app group uses. */
+  .block-head {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    margin: 0;
+    padding: 0.2rem 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    color: inherit;
+    letter-spacing: inherit;
+    text-transform: inherit;
+    cursor: pointer;
+  }
+  .block-head:disabled {
+    cursor: default;
+  }
+  .block-head:focus-visible {
+    outline: 2px solid var(--border-strong);
+    outline-offset: 2px;
+    border-radius: 5px;
+  }
+  .block-facts {
+    text-transform: none;
+    letter-spacing: 0;
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+  }
+  /* Filter and sort, above a long list only. */
+  .find {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    margin: 0.75rem 0 0.25rem;
+  }
+  .find input[type='search'] {
+    flex: 1 1 12rem;
+    min-width: 0;
+  }
+  .find label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.8rem;
+    color: var(--text-muted);
   }
   .group-foot {
     margin: 0.5rem 0 0;
