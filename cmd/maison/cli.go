@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yundera/maison/internal/appstore"
 	"github.com/yundera/maison/internal/config"
 )
 
@@ -35,6 +36,10 @@ const cliUsage = `usage: maison <command>
   secret set <name>                    store a secret; its value on stdin
   secret rm <name>                     delete a secret
   stores ensure <url>                  add a store source unless already listed
+  apps list                            print the installed apps (as GET /api/apps)
+  apps install <ref>                   install a store app as the dashboard's Install button does; <ref> is an
+                                       app id, Apps/<id> or <store-url>/-/Apps/<id>. Answers once Maison has
+                                       accepted it, {"id":"<project>"}; the install goes on in the background
   backup approve <engine>              enable a backup engine the deployment provisioned
   backup status                        print the backup status (as GET /api/backup/status)
   backup init <engine>                 create the engine's repository; the password on stdin
@@ -174,6 +179,35 @@ func parseCLI(args []string, stdin io.Reader) (method, path string, body []byte,
 		}
 		b, _ := json.Marshal(map[string]string{"url": args[2]})
 		return http.MethodPost, "/stores/ensure", b, nil
+	case "apps list":
+		if len(args) != 2 {
+			return usage()
+		}
+		return http.MethodGet, "/apps", nil, nil
+	case "apps install":
+		if len(args) != 3 {
+			return usage()
+		}
+		// How the deployment preinstalls the apps a box ships with (template-root's
+		// preinstall-apps.sh): over HTTP the install needs the gate's assertion, which
+		// a host script cannot mint. Read with the store deep link's grammar, the one
+		// PREINSTALL_APPS is written in.
+		ref := appstore.ParseRef(args[2])
+		if ref.ID == "" {
+			return "", "", nil, fmt.Errorf("maison: %q is not a store reference", args[2])
+		}
+		q := url.Values{}
+		if ref.URL != "" {
+			q.Set("store", ref.URL)
+		}
+		if ref.AppsPath != "" {
+			q.Set("apps_path", ref.AppsPath)
+		}
+		path := "/store/" + url.PathEscape(ref.ID) + "/install"
+		if len(q) > 0 {
+			path += "?" + q.Encode()
+		}
+		return http.MethodPost, path, nil, nil
 	case "backup approve":
 		if len(args) != 3 {
 			return usage()
@@ -254,6 +288,9 @@ func timeoutFor(path string) time.Duration {
 	case strings.HasSuffix(path, "/recover"):
 		return recoverTimeout
 	case strings.HasSuffix(path, "/init"):
+		return initTimeout
+	case strings.HasPrefix(path, "/store/"):
+		// An install from a pinned store the box has never seen downloads it first.
 		return initTimeout
 	case strings.HasPrefix(path, "/oidc/apps/"):
 		// A re-sync or a rotation may bring the app up again before answering.

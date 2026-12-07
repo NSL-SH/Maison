@@ -33,6 +33,11 @@ func TestParseCLI(t *testing.T) {
 		{"oidc remove immich", "", "POST", "/oidc/apps/immich/remove", ""},
 		{"oidc off immich", "", "POST", "/oidc/apps/immich/off", ""},
 		{"oidc on immich", "", "POST", "/oidc/apps/immich/on", ""},
+		{"apps list", "", "GET", "/apps", ""},
+		{"apps install Guide", "", "POST", "/store/Guide/install", ""},
+		{"apps install Apps/Files", "", "POST", "/store/Files/install?apps_path=Apps", ""},
+		{"apps install github.com/Yundera/AppStore/archive/refs/heads/main.zip/-/Apps/Guide", "", "POST",
+			"/store/Guide/install?apps_path=Apps&store=https%3A%2F%2Fgithub.com%2FYundera%2FAppStore%2Farchive%2Frefs%2Fheads%2Fmain.zip", ""},
 	}
 	for _, c := range cases {
 		m, p, b, err := parseCLI(strings.Fields(c.args), strings.NewReader(c.stdin))
@@ -57,6 +62,8 @@ func TestParseCLIRefuses(t *testing.T) {
 		{"backup recover kopia extra", "pw\n"},  // too many arguments
 		{"backup status kopia", ""},             // status takes no engine
 		{"apps rm everything", ""},
+		{"apps install", ""},    // no reference
+		{"apps list extra", ""}, // list takes no argument
 	} {
 		if _, _, _, err := parseCLI(strings.Fields(c.args), strings.NewReader(c.stdin)); err == nil {
 			t.Errorf("%q accepted", c.args)

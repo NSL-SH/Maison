@@ -286,6 +286,8 @@ docker exec maison-app maison settings get
 | `settings release <name>` | Clear the value, unmanage it, delete its secrets. **A no-op if the setting is not managed**, so a deployment can call it every night while its feature is off without touching a user's value. |
 | `secret set <name>` / `secret rm <name>` | Store (value on stdin, one trailing newline dropped) / delete a secret. |
 | `stores ensure <url>` | Add the store unless it is already listed; the catalog refreshes in the background. |
+| `apps list` | The JSON `GET /api/apps` returns: every tile, with `installing` and `install_error`. |
+| `apps install <ref>` | Install a store app exactly as the dashboard's Install button does. `<ref>` is the store deep link's grammar: `Guide`, `Apps/Guide` or `<store-url>/-/Apps/Guide`. Answers `{"id":"<project>"}` once Maison accepted the install, which then runs in the background (watch it with `apps list`). How template-root's first install preinstalls the box's default apps: over HTTP the install needs the gate's assertion, which a host script cannot mint. |
 | `backup approve <engine>` | Approve a backup engine the deployment provisioned, without the container check the dashboard's Enable button makes. Idempotent. See backup.md › "The adapter image is provisioned, and approved before it runs". |
 | `backup status` | The JSON `GET /api/backup/status` returns: every engine with `needs_secret`, `needs_recovery`, `connected`, … |
 | `backup init <engine>` | Create the engine's repository with the password on stdin (one line, the line ending dropped), on storage that is waiting for one (`needs_secret`). The same rules as the dashboard's form: at least 16 characters, not mailed, recorded as held by the owner. See backup.md › "Choosing the password". |
