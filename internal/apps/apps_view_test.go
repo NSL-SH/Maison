@@ -185,3 +185,26 @@ func TestBuildAppIgnoresXCasaOSBesideXComposeApp(t *testing.T) {
 		t.Fatalf("name/icon/category/url = %q/%q/%q/%q", app.Name, app.Icon, app.Category, app.URL)
 	}
 }
+
+// A stack whose metadata names no web UI gets no port link, whatever it publishes:
+// the guard stack (`view: system`, CrowdSec's API on 127.0.0.1:8089) opened as
+// http://box:8089. A loopback-bound port is never a link either, even on a stack
+// with no metadata.
+func TestBuildAppNoPortLinkWithoutWebUI(t *testing.T) {
+	lapi := map[string][]dockerx.Port{"crowdsec": {{Private: 8080, Public: 8089, IP: "127.0.0.1"}}}
+	guard := buildApp("guard", meta(t, "x-compose-app:\n  view: system\n"), "", true, StatusRunning, lapi)
+	if guard.Port != "" || guard.URL != "" {
+		t.Fatalf("guard port/url = %q/%q, want none", guard.Port, guard.URL)
+	}
+	open := map[string][]dockerx.Port{"web": {{Private: 80, Public: 8080, IP: "0.0.0.0"}}}
+	if got := buildApp("sys", meta(t, "x-compose-app:\n  view: system\n"), "", true, StatusRunning, open).Port; got != "" {
+		t.Fatalf("system tile with no web UI: port = %q, want none", got)
+	}
+	if got := buildApp("hand", nil, "", false, StatusRunning, lapi).Port; got != "" {
+		t.Fatalf("loopback-only port = %q, want none", got)
+	}
+	mixed := map[string][]dockerx.Port{"a": {{Private: 8080, Public: 8089, IP: "127.0.0.1"}}, "b": {{Private: 80, Public: 8080, IP: "::"}}}
+	if got := buildApp("hand", nil, "", false, StatusRunning, mixed).Port; got != "8080" {
+		t.Fatalf("port = %q, want the non-loopback 8080", got)
+	}
+}

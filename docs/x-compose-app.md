@@ -1111,6 +1111,11 @@ exists for (Samba's `445`), not a web page. A service that *does* resolve a URL
 
 A `system` tile with no URL is treated the same way: a platform piece with no UI of
 its own (Maison's own tile) opens its settings on click instead of greying out.
+More generally, a block that declares no web UI and no `webui-port` never gets a
+click URL from a published port, whatever its view: the guard stack publishes
+only CrowdSec's API, on loopback, and its tile opens its settings. A port
+published on loopback only (`127.0.0.1`, `::1`) is never a click URL for any app —
+a browser elsewhere cannot reach it.
 
 ### Lifecycle: what the operator may do to the app
 
@@ -1710,7 +1715,8 @@ neither, no override    →  no metadata: published host port, or a service
 
 Within the chosen block, the click URL is the `webui-host` URL when it resolves;
 without a `webui-host`, the box's own address on `webui-port` — overridden by the
-container's actual published host port when it has one.
+container's actual published host port when it has one. A block with neither a web
+UI nor a `webui-port` gets no click URL from a published port.
 
 ## Minimum viable block
 

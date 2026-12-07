@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -690,7 +691,15 @@ func buildApp(name string, ca *xcomposeapp.App, domain string, managed bool, sta
 	// waiting for its domain) — and never for a service: the port it publishes is
 	// the non-HTTP listener it exists for (Samba's 445), and a tile opening
 	// http://box:445 is worse than no click URL at all.
-	if app.URL == "" && (ca == nil || strings.TrimSpace(ca.WebUIHost) == "") && svcPorts != nil && app.View != xcomposeapp.ViewService {
+	//
+	// Nor for metadata that names no web UI at all (no host, route or webui-port):
+	// whatever such a stack publishes is not a page. The guard stack is one — a
+	// `view: system` tile whose only published port is CrowdSec's loopback API, which
+	// the tile used to open as http://box:8089. With no port its click opens its
+	// settings, like Maison's own tile. Only a compose with no metadata at all still
+	// falls back to its first published port.
+	if app.URL == "" && (ca == nil || strings.TrimSpace(ca.WebUIHost) == "") && svcPorts != nil && app.View != xcomposeapp.ViewService &&
+		(ca == nil || ca.DeclaresWebUI() || strings.TrimSpace(ca.WebUIPort) != "") {
 		if hp := reachableHostPort(svcPorts, ca.WebUIContainerPort()); hp > 0 {
 			app.Port = strconv.Itoa(hp)
 		}
@@ -786,6 +795,8 @@ func deriveView(ca *xcomposeapp.App, svcPorts map[string][]dockerx.Port) string 
 // reachableHostPort picks a published host port to open: the one bound to the
 // web-UI port, whichever service publishes it, otherwise the first published port.
 // Services are visited in name order, so the fallback is the same on every call.
+// A port published on loopback only (127.0.0.1, ::1) is skipped: it belongs to the
+// host itself (CrowdSec's local API), and a browser elsewhere cannot reach it.
 func reachableHostPort(svcPorts map[string][]dockerx.Port, webui int) int {
 	names := make([]string, 0, len(svcPorts))
 	for name := range svcPorts {
@@ -795,7 +806,7 @@ func reachableHostPort(svcPorts map[string][]dockerx.Port, webui int) int {
 	if webui > 0 {
 		for _, name := range names {
 			for _, p := range svcPorts[name] {
-				if int(p.Private) == webui && p.Public > 0 {
+				if int(p.Private) == webui && p.Public > 0 && !loopbackOnly(p.IP) {
 					return int(p.Public)
 				}
 			}
@@ -803,12 +814,18 @@ func reachableHostPort(svcPorts map[string][]dockerx.Port, webui int) int {
 	}
 	for _, name := range names {
 		for _, p := range svcPorts[name] {
-			if p.Public > 0 {
+			if p.Public > 0 && !loopbackOnly(p.IP) {
 				return int(p.Public)
 			}
 		}
 	}
 	return 0
+}
+
+// loopbackOnly reports whether a port is published on a loopback address only.
+func loopbackOnly(ip string) bool {
+	a := net.ParseIP(strings.TrimSpace(ip))
+	return a != nil && a.IsLoopback()
 }
 
 // FindByHost resolves the app whose click URL is served at host (an app gateway
