@@ -17,7 +17,7 @@ import (
 // behind on a patch of its own major, whether Debian has a new stable. Maison
 // only relays it. An operator watches one box with a plain HTTP JSON check
 // (Uptime Kuma: state == "ok") and hears about a stale pin before the fleet
-// falls out of Docker's security support. Yundera Trello #1122.
+// falls out of Docker's security support.
 //
 // No login: the monitor has none, so the gate lets this one path through
 // (ALLOWED_PATHS=status/os). That is why the answer is two fields and nothing
