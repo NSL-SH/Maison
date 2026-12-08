@@ -270,6 +270,14 @@ Its boundary is "can run code in this container". App scripts also run in this c
 but they already have the Docker socket, which means root on the host, so the socket
 gives them nothing new.
 
+`maison` with no command is the server, not the CLI. Typed into `docker exec maison-app`,
+it stops at once on the HTTP port the running Maison holds, before it touches anything.
+The server binds that port before it reads or writes any state. A server that does
+start leaves alone an admin socket another Maison still answers on, and replaces only
+a leftover file nobody answers on. Before 1.1.149 a stray `maison` replaced the live
+socket and then exited, which left the running server unreachable from the CLI until
+a restart.
+
 ```sh
 docker exec -i maison-app maison secret set feedback_token <<<"$FEEDBACK_TOKEN"
 docker exec -i maison-app maison settings set feedback --owner yundera \

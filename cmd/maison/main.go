@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -34,6 +35,15 @@ func main() {
 	log.SetPrefix(brand.Slug + ": ")
 
 	cfg := config.FromEnv()
+
+	// Claim the HTTP port before anything touches the data folder. A second Maison in
+	// the same container (a bare `maison` typed into `docker exec maison-app`) must
+	// stop here, not after server.New has started its schedulers, reconciled the
+	// apps and written state beside the one that is running.
+	ln, err := net.Listen("tcp", cfg.Addr)
+	if err != nil {
+		log.Fatalf("server error: %v (is Maison already running here? `maison help` lists the CLI commands)", err)
+	}
 
 	// App scripts spell paths the way the host does; make that spelling resolve
 	// here too when the data folder is mounted somewhere else (Unraid, Docker
@@ -67,7 +77,7 @@ func main() {
 
 	go func() {
 		log.Printf("%s listening on %s (data root %s)", brand.Version, cfg.Addr, cfg.DataRoot)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatalf("server error: %v", err)
 		}
 	}()

@@ -46,6 +46,17 @@ func (s *Server) startAdmin(path string) {
 		log.Printf("admin socket: %v (the maison CLI will not be available)", err)
 		return
 	}
+	// A socket another Maison still answers on is that one's, not a leftover: removing
+	// it would cut the running server off from the CLI and every self-check for good
+	// (its listener stays open on an unlinked file), and this process may be gone a
+	// second later. It happened on a demo box: a bare `maison` typed into
+	// `docker exec maison-app` started a second server, which took the socket and
+	// then died on the HTTP port.
+	if c, err := net.DialTimeout("unix", path, time.Second); err == nil {
+		c.Close()
+		log.Printf("admin socket: %s is served by another running Maison; leaving it to that one", path)
+		return
+	}
 	// A socket file left by a previous run of this container refuses the bind.
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		log.Printf("admin socket: removing stale %s: %v", path, err)

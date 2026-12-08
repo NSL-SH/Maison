@@ -275,6 +275,67 @@ func TestAdminSocket(t *testing.T) {
 	}
 }
 
+// A second Maison leaves a socket the running one still answers on, and replaces
+// one nobody answers on (a previous run's leftover).
+func TestAdminSocketLeavesALiveOneAndReplacesAStaleOne(t *testing.T) {
+	dir, err := os.MkdirTemp("", "msock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	path := filepath.Join(dir, "admin.sock")
+
+	// The running Maison, as a bare listener.
+	live, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.Stat(path)
+	newManagedServer(t).startAdmin(path)
+	after, err := os.Stat(path)
+	if err != nil || !os.SameFile(before, after) {
+		t.Fatalf("the live socket was replaced (err %v)", err)
+	}
+	accepted := make(chan error, 1)
+	go func() {
+		c, err := live.Accept()
+		if err == nil {
+			c.Close()
+		}
+		accepted <- err
+	}()
+	c, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatalf("the running server is unreachable: %v", err)
+	}
+	c.Close()
+	if err := <-accepted; err != nil {
+		t.Fatal(err)
+	}
+
+	// A leftover: the file stays, nobody listens.
+	live.(*net.UnixListener).SetUnlinkOnClose(false)
+	live.Close()
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("setup: the leftover socket file is gone: %v", err)
+	}
+	s := newManagedServer(t)
+	s.startAdmin(path)
+	client := &http.Client{Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", path)
+		},
+	}}
+	resp, err := client.Get("http://maison/settings")
+	if err != nil {
+		t.Fatalf("the stale socket was not replaced: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("GET /settings over the new socket: %d", resp.StatusCode)
+	}
+}
+
 // A deployment re-asserts its settings on every self-check: only a change may
 // republish the box's apps, or every app would be recreated every night.
 func TestManagedRoutingRepublishesOnlyOnAChange(t *testing.T) {
