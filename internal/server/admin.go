@@ -99,6 +99,11 @@ func (s *Server) adminRouter() http.Handler {
 	r.Get("/backup/status", s.handleBackupStatus)
 	r.Post("/backup/engines/{id}/init", s.handleInitEngine)
 	r.Post("/backup/engines/{id}/recover", s.handleRecoverEngine)
+	// The inbound incident API, unchanged, for reporters on the host: the mesh
+	// template's local-account check and the deployment's self-checks reach Maison
+	// here rather than through the gate. `maison incident set|clear` in the CLI.
+	r.Post("/incidents", s.handleReportIncident)
+	r.Delete("/incidents/{id}", s.handleResolveIncident)
 	// The SSO settings page's read-outs and per-app levers, for an operator with a
 	// shell on the box and no dashboard login: `maison oidc …` in the CLI.
 	r.Get("/oidc", s.handleGetOIDC)

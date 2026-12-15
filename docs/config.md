@@ -300,6 +300,8 @@ docker exec maison-app maison settings get
 | `backup status` | The JSON `GET /api/backup/status` returns: every engine with `needs_secret`, `needs_recovery`, `connected`, … |
 | `backup init <engine>` | Create the engine's repository with the password on stdin (one line, the line ending dropped), on storage that is waiting for one (`needs_secret`). The same rules as the dashboard's form: at least 16 characters, not mailed, recorded as held by the owner. See backup.md › "Choosing the password". |
 | `backup recover <engine>` | Reattach to the repository the storage already holds, with its key on stdin (`needs_recovery`). |
+| `incident set <id> --kind <k> [--severity warning\|critical] [--title …] [--detail …] [--action-url …] [--action-label …]` | Open or refresh a notification, as `POST /api/incidents` (incidents.md › "The inbound API"). The detail may come on stdin instead of `--detail`; nothing is read from a terminal. Idempotent: re-asserting an open incident is silent. How a host script reports — the mesh template's `auth.local-account`. |
+| `incident clear <id>` | Resolve it, as `DELETE /api/incidents/{id}`. A no-op when it is not open, so a reporter can clear every night. |
 | `auth status` | Maison's own sign-in: issuer, internal issuer, owner, pending setup, session and client counts. 409 without `MAISON_AUTH=builtin`. |
 | `auth setup-code` | The code the setup page of a box without an owner asks for. |
 | `auth password [<username>]` | Set the owner's password, on stdin; with a username on a box without an owner, create it. Every session ends, apps included (back-channel logout). The recovery path: there is no mail reset. |

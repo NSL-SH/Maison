@@ -29,6 +29,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -84,6 +85,11 @@ const (
 	// never taken by the user. Nothing is failing, but losing the server would lose every
 	// backup with it. One per engine, "backup.secret:<engine>".
 	KindBackupSecret = "backup.secret"
+	// KindBackupSecretInitial is an engine still opened by the initial password the host
+	// created for it, which Maison mailed: backups run, but a copy of the password has
+	// travelled in plaintext, and changing it (the master key stays) retires that copy.
+	// A warning until the owner changes it. One per engine, "backup.secret-initial:<engine>".
+	KindBackupSecretInitial = "backup.secret-initial"
 	// KindBackupApproval is an engine the box has and the owner has not enabled — an
 	// installed engine app waiting for its Enable click. A warning: nothing is failing,
 	// and nothing is written there yet either.
@@ -197,6 +203,18 @@ type Report struct {
 	// say "Nextcloud is unhealthy" in the user's language rather than echoing the
 	// English Title. Optional; the UI falls back to Title.
 	Args map[string]string `json:"args,omitempty"`
+
+	// ActionURL is where the owner goes to deal with it: a button on the dashboard and a
+	// link in the mail. Either a path on the dashboard ("/settings/backups") or an
+	// absolute http(s) URL — another component's page, such as the admin app's account
+	// setup. Anything else is dropped by saneReport and the incident simply has no
+	// button: a reporter's typo must not become a broken or hostile link.
+	ActionURL string `json:"action_url,omitempty"`
+
+	// ActionLabel is the button's English fallback ("Create it"). The dashboard prefers
+	// its own incident_<kind>_action translation, then this, then a generic "Open".
+	// Meaningless, and cleared, without ActionURL.
+	ActionLabel string `json:"action_label,omitempty"`
 }
 
 // Incident is a Report plus the store's bookkeeping.
@@ -293,6 +311,8 @@ const (
 	// output, and this file is read on every boot.
 	maxDetail = 2000
 	maxTitle  = 200
+	maxAction = 2000
+	maxLabel  = 60
 
 	// maxTries is how often a pending transition is re-offered to a failing relay
 	// before it is dropped. Three passes of the delivery loop is enough to ride out a
@@ -422,7 +442,8 @@ func (s *Store) Report(r Report) {
 		// problem lasts. They ride along on the next write that has a real reason.
 		cur.Count++
 		cur.Updated = now
-		changed = cur.Title != r.Title || cur.Detail != r.Detail || cur.Severity != r.Severity
+		changed = cur.Title != r.Title || cur.Detail != r.Detail || cur.Severity != r.Severity ||
+			cur.ActionURL != r.ActionURL || cur.ActionLabel != r.ActionLabel
 		// Seen was said about a warning. The same thing going critical lights the badge
 		// again, by the rule that lets an escalation through a dismissal.
 		if r.Severity == Critical && cur.Severity != Critical {
@@ -920,7 +941,51 @@ func saneReport(r Report) Report {
 	if r.Title == "" {
 		r.Title = r.Kind
 	}
+	r.ActionURL = saneAction(r.ActionURL)
+	r.ActionLabel = truncate(strings.TrimSpace(r.ActionLabel), maxLabel)
+	if r.ActionURL == "" {
+		r.ActionLabel = ""
+	}
 	return r
+}
+
+// saneAction keeps an action URL only in one of the two shapes the dashboard and the
+// mail know how to follow: a path on the dashboard itself, or an absolute http(s) URL
+// with a host. "//host" is refused as a path — a browser reads it as another site — and
+// so is every other scheme (javascript:, data:, mailto:). Fail open: a bad URL costs the
+// button, never the incident.
+func saneAction(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || len(raw) > maxAction || strings.ContainsAny(raw, " \t\r\n\\") {
+		return ""
+	}
+	if strings.HasPrefix(raw, "/") {
+		if strings.HasPrefix(raw, "//") {
+			return ""
+		}
+		return raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return ""
+	}
+	return raw
+}
+
+// actionLink is the action as the mail writes it: an absolute URL as it is, a dashboard
+// path on the box's own address. Without a real address ("your server") a path cannot be
+// followed from a mail client, so there is no link.
+func actionLink(action, where string) string {
+	if action == "" {
+		return ""
+	}
+	if !strings.HasPrefix(action, "/") {
+		return action
+	}
+	if where == "" || strings.ContainsAny(where, " /") {
+		return ""
+	}
+	return "https://" + where + action
 }
 
 func truncate(s string, n int) string {
@@ -960,7 +1025,7 @@ func digestMail(where string, opened, resolved, events []Incident, now time.Time
 			fmt.Fprintf(&b, "%d things need your attention on %s.\n\n", len(opened), where)
 		}
 		for _, inc := range opened {
-			writeEntry(&b, inc)
+			writeEntry(&b, inc, where)
 		}
 	}
 
@@ -1007,7 +1072,7 @@ func digestMail(where string, opened, resolved, events []Incident, now time.Time
 	return subject, b.String()
 }
 
-func writeEntry(b *strings.Builder, inc Incident) {
+func writeEntry(b *strings.Builder, inc Incident, where string) {
 	fmt.Fprintf(b, "  %s", inc.Title)
 	if inc.Severity == Critical {
 		b.WriteString("  [critical]")
@@ -1018,6 +1083,9 @@ func writeEntry(b *strings.Builder, inc Incident) {
 			continue
 		}
 		fmt.Fprintf(b, "    %s\n", line)
+	}
+	if link := actionLink(inc.ActionURL, where); link != "" {
+		fmt.Fprintf(b, "    → %s\n", link)
 	}
 	b.WriteString("\n")
 }

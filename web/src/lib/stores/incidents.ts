@@ -1,6 +1,7 @@
 import { writable } from 'svelte/store'
 import { api } from '../api/client'
 import { live } from '../live/ws'
+import { openPath } from '../route'
 
 /** Two levels, not five. The only decision severity drives is how the badge is
  *  painted, and a scale nobody can apply consistently is worse than no scale. */
@@ -24,6 +25,13 @@ export interface Incident {
   detail?: string
   /** Interpolation for the localised label — `{app}`, `{percent}`, `{free}`. */
   args?: Record<string, string>
+  /** Where the owner goes to deal with it: a path on this dashboard
+   *  (`/settings/backups?engine=kopia`) or an absolute http(s) URL — another
+   *  component's page, such as the admin app's account setup. Validated by the
+   *  server; absent = no button. */
+  action_url?: string
+  /** The button's English fallback, after `incident_<kind>_action`. */
+  action_label?: string
   since: string
   updated: string
   count: number
@@ -90,6 +98,24 @@ export function incidentLabel(t: (key: string, params?: Record<string, string>) 
   return out === key ? inc.title : out
 }
 
+/** The action button's text: `incident_<kind>_action`, then the reporter's English
+ *  label, then a generic "Open". */
+export function incidentActionLabel(t: (key: string, params?: Record<string, string>) => string, inc: Incident): string {
+  const key = `incident_${inc.kind}_action`
+  const out = t(key, inc.args ?? {})
+  if (out !== key) return out
+  return inc.action_label || t('notifications_action_open')
+}
+
+/** Follow an incident's action: a dashboard path through the router, anything else
+ *  as a plain navigation (the admin app's setup page is another origin). */
+export function followIncidentAction(inc: Incident) {
+  const u = inc.action_url
+  if (!u) return
+  if (u.startsWith('/') && !u.startsWith('//')) openPath(u)
+  else if (/^https?:\/\//i.test(u)) location.assign(u)
+}
+
 async function apply(p: Promise<unknown>): Promise<void> {
   await p
   await loadIncidents()
@@ -135,6 +161,7 @@ export const KNOWN_KINDS = [
   'backup.paused',
   'backup.secret',
   'backup.secret-missing',
+  'backup.secret-initial',
   'disk.full',
   'app.unhealthy',
   'app.partial',

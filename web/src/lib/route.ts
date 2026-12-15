@@ -8,6 +8,8 @@
 //                              store, which may be a store the user has not added
 //                              (AppDetail warns before install). See lib/storeref.ts.
 //   /settings/<section>        the settings page, on that section
+//   /settings/backups?engine=<id>  ...on one backup engine's tab (a notification's
+//                              button, the initial-password mail)
 //
 // e.g. /store/git.example.org/appstore/archive/main.zip/-/Apps/FileBrowser
 //
@@ -19,7 +21,7 @@
 //
 // State lives in the `storeOpen` / `storeApp` / `settingsOpen` / `settingsSection`
 // ui stores; this module is the only place that reads or writes the URL.
-import { storeOpen, storeApp, settingsOpen, settingsSection } from './stores/ui'
+import { storeOpen, storeApp, settingsOpen, settingsSection, settingsEngine } from './stores/ui'
 import { CATALOG, parseRef, refPath, type StoreRef } from './storeref'
 
 // The settings sections, in the order the page's rail lists them. This is the URL
@@ -51,9 +53,10 @@ export interface Route {
   view: View
   ref: StoreRef // store: ref.id === '' = the catalog
   section: SettingsSection // settings: which section is showing
+  engine: string // settings › backups: the engine tab a link asked for, '' = none
 }
 
-const DASHBOARD: Route = { view: 'dashboard', ref: CATALOG, section: 'domain' }
+const DASHBOARD: Route = { view: 'dashboard', ref: CATALOG, section: 'domain', engine: '' }
 
 export function parse(url: URL): Route {
   const seg = url.pathname.split('/').filter(Boolean)
@@ -69,13 +72,18 @@ export function parse(url: URL): Route {
   if (seg[0] === 'settings') {
     // A bare /settings, or a section from a link written against a later version,
     // opens the first one — href() then normalises the URL to match what's shown.
-    return { ...DASHBOARD, view: 'settings', section: isSection(seg[1] ?? '') ? (seg[1] as SettingsSection) : SETTINGS_SECTIONS[0] }
+    const section = isSection(seg[1] ?? '') ? (seg[1] as SettingsSection) : SETTINGS_SECTIONS[0]
+    const engine = section === 'backups' ? (url.searchParams.get('engine') ?? '') : ''
+    return { ...DASHBOARD, view: 'settings', section, engine }
   }
   return DASHBOARD
 }
 
 export function href(r: Route): string {
-  if (r.view === 'settings') return `/settings/${r.section}`
+  if (r.view === 'settings') {
+    const q = r.section === 'backups' && r.engine ? `?engine=${encodeURIComponent(r.engine)}` : ''
+    return `/settings/${r.section}${q}`
+  }
   if (r.view !== 'store') return '/'
   if (!r.ref.id) return '/store'
   // Deliberately not encodeURIComponent'd as a whole: `/`, `:` and `@` are legal
@@ -90,6 +98,7 @@ function apply(r: Route) {
   storeApp.set(r.view === 'store' && r.ref.id ? r.ref : null)
   settingsOpen.set(r.view === 'settings')
   if (r.view === 'settings') settingsSection.set(r.section)
+  settingsEngine.set(r.view === 'settings' ? r.engine : '')
 }
 
 // Each history entry we create carries how deep into *our* stack it is. depth 0 is
@@ -115,6 +124,10 @@ export const closeStore = () => go(DASHBOARD)
 export const openSettings = (section: SettingsSection = SETTINGS_SECTIONS[0]) =>
   go({ ...DASHBOARD, view: 'settings', section })
 export const closeSettings = () => go(DASHBOARD)
+
+/** Follow a path on the dashboard itself — a notification's action. Anything the
+ *  router does not know lands on the dashboard, as a typed URL would. */
+export const openPath = (path: string) => go(parse(new URL(path, location.origin)))
 
 /** Back out of an app detail to the catalog. Steps back through history when the
  *  detail page is one we pushed, so the arrow and the browser's Back button agree

@@ -398,6 +398,69 @@ func TestDigestMailNamesWhatBrokeAndWhatCleared(t *testing.T) {
 	}
 }
 
+// An action is a dashboard path or an absolute http(s) URL; anything else costs the
+// button, never the incident.
+func TestTheActionURLIsAPathOrAnHTTPURL(t *testing.T) {
+	for raw, want := range map[string]string{
+		"/settings/backups?engine=kopia":              "/settings/backups?engine=kopia",
+		" https://admin-x.nsl.sh/?onboarding=account": "https://admin-x.nsl.sh/?onboarding=account",
+		"http://box.local/x":                          "http://box.local/x",
+		"//evil.example/x":                            "",
+		"javascript:alert(1)":                         "",
+		"mailto:a@b.c":                                "",
+		"settings/backups":                            "",
+		"https:///nohost":                             "",
+		"/a b":                                        "",
+		"":                                            "",
+	} {
+		r := saneReport(Report{ID: "x", Kind: "k", ActionURL: raw, ActionLabel: "Go"})
+		if r.ActionURL != want {
+			t.Errorf("%q → %q, want %q", raw, r.ActionURL, want)
+		}
+		if want == "" && r.ActionLabel != "" {
+			t.Errorf("%q: a label without an action should be cleared", raw)
+		}
+	}
+}
+
+// A changed action is news for the dashboard (a write and a broadcast), not for the
+// mailbox.
+func TestChangingTheActionUpdatesTheOpenIncident(t *testing.T) {
+	s, mb, _ := newStore(t)
+	r := failing("auth.local-account")
+	s.Report(r)
+	s.Deliver()
+	sent := len(mb.sent)
+	r.ActionURL = "https://admin-x.nsl.sh/?onboarding=account"
+	s.Report(r)
+	s.Deliver()
+	if got := s.Snapshot().Open[0].ActionURL; got != r.ActionURL {
+		t.Errorf("action not updated: %q", got)
+	}
+	if len(mb.sent) != sent {
+		t.Error("re-asserting with a new action must not mail again")
+	}
+}
+
+func TestTheDigestCarriesTheActionLink(t *testing.T) {
+	now := time.Date(2026, 3, 1, 3, 30, 0, 0, time.UTC)
+	opened := []Incident{
+		{Report: Report{ID: "a", Kind: "k", Title: "Change your password", ActionURL: "/settings/backups?engine=kopia"}, Since: now},
+		{Report: Report{ID: "b", Kind: "k", Title: "Create your account", ActionURL: "https://admin-john.nsl.sh/?onboarding=account"}, Since: now},
+	}
+	_, body := digestMail("john.nsl.sh", opened, nil, nil, now)
+	for _, want := range []string{"→ https://john.nsl.sh/settings/backups?engine=kopia", "→ https://admin-john.nsl.sh/?onboarding=account"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the body is missing %q:\n%s", want, body)
+		}
+	}
+	// No address, no link for a path; an absolute URL still goes.
+	_, body = digestMail("your server", opened, nil, nil, now)
+	if strings.Contains(body, "/settings/backups") || !strings.Contains(body, "admin-john.nsl.sh") {
+		t.Errorf("an unnamed box cannot link a dashboard path:\n%s", body)
+	}
+}
+
 // Detail is error text from anywhere in the system, and this file is read on every
 // boot.
 func TestAnEnormousDetailIsBounded(t *testing.T) {

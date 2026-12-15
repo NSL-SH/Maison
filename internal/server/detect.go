@@ -409,9 +409,10 @@ func (s *Server) checkBackupRecovery(id string, st apps.EngineStatus) bool {
 	}
 	s.incidents.Report(incident.Report{
 		ID: incidentID, Kind: incident.KindBackupRecovery, Severity: incident.Critical,
-		Title:  "Backups need your key",
-		Detail: detail,
-		Args:   map[string]string{"engine": id},
+		Title:     "Backups need your key",
+		Detail:    detail,
+		Args:      map[string]string{"engine": id},
+		ActionURL: backupsLink(id),
 	})
 	return true
 }
@@ -435,7 +436,8 @@ func (s *Server) checkBackupSecretMissing(id string, st apps.EngineStatus) bool 
 		Detail: "The backup storage of this server is ready, but no password has been chosen for it yet, " +
 			"so nothing is being backed up there.\n\nOpen Settings → Backups and set a password. " +
 			"Keep a copy somewhere safe: it is the only thing that can open your backups.",
-		Args: map[string]string{"engine": id},
+		Args:      map[string]string{"engine": id},
+		ActionURL: backupsLink(id),
 	})
 	return true
 }

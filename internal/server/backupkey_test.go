@@ -287,8 +287,19 @@ func TestTheMailUsesTheEnginesName(t *testing.T) {
 	if got := keyMailSubject(spec); got != "Your Kopia repository password" {
 		t.Errorf("subject = %q", got)
 	}
-	if body := keyMailBody(spec, "pw"); !strings.Contains(body, "Kopia repository password") || !strings.Contains(body, "pw") {
+	if body := keyMailBody(spec, "pw", false, ""); !strings.Contains(body, "Kopia repository password") || !strings.Contains(body, "pw") {
 		t.Errorf("body = %q", body)
+	}
+	// The initial password asks to be changed, with the link to do it, and does not tell
+	// the owner to delete the only copy they have before they have changed it.
+	body := keyMailBody(spec, "pw", true, "https://john.nsl.sh/settings/backups?engine=kopia")
+	for _, want := range []string{"initial Kopia repository password", "change it", "https://john.nsl.sh/settings/backups?engine=kopia"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("initial body is missing %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "delete this email") {
+		t.Errorf("an initial-password mail must not say to delete it before the change:\n%s", body)
 	}
 	if got := keyMailSubject(apps.SecretSpec{}); got != "Your backup encryption key" {
 		t.Errorf("undeclared subject = %q, want the generic one", got)

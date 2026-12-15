@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -44,6 +45,11 @@ const cliUsage = `usage: maison <command>
   backup status                        print the backup status (as GET /api/backup/status)
   backup init <engine>                 create the engine's repository; the password on stdin
   backup recover <engine>              reattach to the existing repository; its key on stdin
+  incident set <id> --kind <kind> [--severity warning|critical] [--title <t>] [--detail <d>]
+               [--action-url <url>] [--action-label <label>]
+                                       open (or refresh) a notification, as POST /api/incidents; the detail
+                                       may come on stdin instead. Idempotent: re-asserting is silent
+  incident clear <id>                  resolve it (a no-op when it is not open)
   oidc status                          print single sign-on: the setting, and each OIDC app's client
   oidc check                           check that the issuer and the registration endpoint answer
   oidc off|on <app>                    turn single sign-on off for an app, durably (client deleted, OIDC_* removed,
@@ -278,8 +284,65 @@ func parseCLI(args []string, stdin io.Reader) (method, path string, body []byte,
 		}
 		b, _ := json.Marshal(in)
 		return http.MethodPost, "/backup/engines/" + url.PathEscape(args[2]) + "/" + args[1], b, nil
+	case "incident set":
+		// How something on the host that is not Maison — the mesh template's account
+		// check, a deployment's self-check — opens a notification. It is the inbound
+		// POST /api/incidents, minus the gate a host script cannot pass.
+		if len(args) < 3 || strings.HasPrefix(args[2], "-") {
+			return usage()
+		}
+		r := map[string]any{"id": args[2]}
+		flags := map[string]string{
+			"--kind": "kind", "--severity": "severity", "--title": "title",
+			"--detail": "detail", "--action-url": "action_url", "--action-label": "action_label",
+		}
+		for i := 3; i < len(args); i += 2 {
+			field, ok := flags[args[i]]
+			if !ok || i+1 >= len(args) {
+				return usage()
+			}
+			r[field] = args[i+1]
+		}
+		if r["kind"] == nil || r["kind"] == "" {
+			return "", "", nil, errors.New("maison: incident set needs --kind")
+		}
+		if sev, ok := r["severity"].(string); ok && sev != "warning" && sev != "critical" {
+			return "", "", nil, errors.New("maison: --severity is warning or critical")
+		}
+		if _, ok := r["detail"]; !ok {
+			// The detail may come on stdin instead, for text a shell would mangle. Never
+			// waited for from a terminal: a bare `maison incident set` must not hang.
+			if d, err := readOptional(stdin); err != nil {
+				return "", "", nil, err
+			} else if d != "" {
+				r["detail"] = d
+			}
+		}
+		b, _ := json.Marshal(r)
+		return http.MethodPost, "/incidents", b, nil
+	case "incident clear":
+		if len(args) != 3 {
+			return usage()
+		}
+		return http.MethodDelete, "/incidents/" + url.PathEscape(args[2]), nil, nil
 	}
 	return usage()
+}
+
+// readOptional reads stdin when something was piped into it, and nothing from a
+// terminal. Empty is an answer, not an error.
+func readOptional(stdin io.Reader) (string, error) {
+	if f, ok := stdin.(*os.File); ok {
+		st, err := f.Stat()
+		if err != nil || st.Mode()&os.ModeCharDevice != 0 {
+			return "", nil
+		}
+	}
+	b, err := io.ReadAll(io.LimitReader(stdin, 1<<20))
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(b)), nil
 }
 
 // timeoutFor is the request timeout for one admin-socket path.

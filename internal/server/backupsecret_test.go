@@ -169,3 +169,85 @@ func TestTheSecretIncident(t *testing.T) {
 		t.Error("the incident of an engine no longer on the box was left open")
 	}
 }
+
+// The initial password: open while the engine is still opened by the password the host
+// created and the automatic mail sent, closed by the owner changing it — and never
+// raised for an older box whose receipt predates the flag.
+func TestTheInitialSecretIncident(t *testing.T) {
+	s, fake, cfg := changingBox(t)
+	id := initialSecretIncidentID("kopia")
+	d := &detector{streak: map[string]int{}}
+	pass := func() {
+		d.seen = map[string]bool{}
+		s.checkBackupSecrets(context.Background(), d)
+		d.prune()
+	}
+
+	// An older box: mailed long ago, no Initial flag.
+	if err := writeKeySent(cfg, "kopia", keySentRecord{SentAt: time.Now(), Auto: true, Fingerprint: keyFingerprint("old-password")}); err != nil {
+		t.Fatal(err)
+	}
+	pass()
+	if s.incidents.IsOpen(id) {
+		t.Fatal("raised for a password mailed before the initial-password warning existed")
+	}
+
+	// A new box: the automatic send marked it initial.
+	if err := writeKeySent(cfg, "kopia", keySentRecord{SentAt: time.Now(), Auto: true, Initial: true, Fingerprint: keyFingerprint("old-password")}); err != nil {
+		t.Fatal(err)
+	}
+	pass()
+	if !s.incidents.IsOpen(id) {
+		t.Fatal("an initial password nobody changed raised nothing")
+	}
+	open := s.incidents.Snapshot().Open
+	var got incident.Incident
+	for _, inc := range open {
+		if inc.ID == id {
+			got = inc
+		}
+	}
+	if got.ActionURL != "/settings/backups?engine=kopia" || got.Severity != incident.Warning {
+		t.Errorf("incident = %+v, want a warning with a button to the engine's tab", got)
+	}
+
+	// An engine waiting for recovery has no initial password to change.
+	fake.Stat = &apps.EngineStatus{NeedsRecovery: true}
+	pass()
+	if s.incidents.IsOpen(id) {
+		t.Fatal("raised for an engine waiting for recovery")
+	}
+	fake.Stat = nil
+	pass()
+	if !s.incidents.IsOpen(id) {
+		t.Fatal("not raised again once the engine is back")
+	}
+
+	// Changing it closes it at once, and the next pass keeps it closed.
+	if got := postChange(t, s, "kopia", `{"key":"`+newSecret+`","confirmed":true}`); got != http.StatusOK {
+		t.Fatalf("change: %d", got)
+	}
+	if s.incidents.IsOpen(id) {
+		t.Fatal("still open right after the change")
+	}
+	pass()
+	if s.incidents.IsOpen(id) {
+		t.Error("re-opened by the next pass after the change")
+	}
+}
+
+func TestStillInitialNamesThePasswordOnDisk(t *testing.T) {
+	rec := keySentRecord{Initial: true, Fingerprint: keyFingerprint("pw-a")}
+	if !rec.stillInitial("pw-a") {
+		t.Error("the mailed initial password should read as still initial")
+	}
+	if rec.stillInitial("pw-b") {
+		t.Error("a password that changed under the receipt is not the initial one")
+	}
+	if (keySentRecord{Initial: true}).stillInitial("pw-a") {
+		t.Error("a receipt with no fingerprint must not claim a password")
+	}
+	if (keySentRecord{Initial: true, HeldByUser: true, Fingerprint: keyFingerprint("pw-a")}).stillInitial("pw-a") {
+		t.Error("a password the owner holds is not the initial one")
+	}
+}

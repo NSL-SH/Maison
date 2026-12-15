@@ -34,6 +34,8 @@
     ACTIVITY_KINDS,
     HISTORY_KINDS,
     incidentLabel,
+    incidentActionLabel,
+    followIncidentAction,
     type Incident,
   } from '../../stores/incidents'
 
@@ -200,6 +202,11 @@
             <p class="meta">{$t('notifications_since', { when: when(inc.since) })}</p>
           </div>
           <div class="row-actions">
+            {#if inc.action_url}
+              <button class="primary" onclick={() => followIncidentAction(inc)}>
+                {incidentActionLabel($t, inc)}
+              </button>
+            {/if}
             {#if !inc.acked}
               <button disabled={busy} onclick={() => act(() => ackIncident(inc.id))}>
                 {$t('notifications_ack')}

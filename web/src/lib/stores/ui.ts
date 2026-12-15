@@ -22,6 +22,10 @@ export const storeApp = writable<StoreRef | null>(null)
 // make the cycle a real one. SettingsPage does the narrowing.
 export const settingsOpen = writable(false)
 export const settingsSection = writable<string>('domain')
+// The backup engine a link asked for (/settings/backups?engine=<id>) — a
+// notification's button, or the link in the initial-password mail. '' = none, and
+// the Backups page picks its own tab. Also driven by lib/route.ts.
+export const settingsEngine = writable<string>('')
 
 // The app whose Settings modal is open (null = closed). `tab` optionally selects
 // which panel opens first — set by the launch page's deep-links (?panel=logs).

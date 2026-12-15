@@ -91,6 +91,7 @@
   import UserDataCard from './UserDataCard.svelte'
   import InfoTip from '../InfoTip.svelte'
   import { apps } from '../../stores/apps'
+  import { settingsEngine } from '../../stores/ui'
 
   /** A plain deep copy of a value that may be reactive.
    *
@@ -108,6 +109,17 @@
 
   let engines = $state<EngineBackups[]>([])
   let tab = $state('')
+
+  // A link that named an engine (a notification's button, the initial-password mail)
+  // opens on its tab — once the list has loaded, or at once when the page is already
+  // showing. Consumed, so the tab is the user's again afterwards.
+  $effect(() => {
+    const asked = $settingsEngine
+    if (asked && engines.some((e) => e.engine === asked)) {
+      tab = asked
+      settingsEngine.set('')
+    }
+  })
   let free = $state<number | null>(null)
   let loading = $state(true)
   let listError = $state('')

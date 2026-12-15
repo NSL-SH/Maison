@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -136,6 +137,27 @@ type keySentRecord struct {
 	// an inbox for nothing. SentAt is left zero — nothing was sent — which is also what
 	// keeps the page from claiming a mail.
 	HeldByUser bool `json:"held_by_user,omitempty"`
+
+	// Initial marks the receipt of a password the host created and Maison mailed on its
+	// own — the initial password of a new box's backups. It is what keeps the "change
+	// your initial password" warning open (checkBackupSecrets) until the owner changes
+	// it, which writes a HeldByUser receipt in its place. Only the automatic send sets
+	// it, and only from the release that introduced it: an older box's receipt has none,
+	// so its long-mailed password is not suddenly nagged about. A manual re-send of the
+	// same password keeps it.
+	Initial bool `json:"initial,omitempty"`
+}
+
+// stillInitial is whether this receipt says the password now on disk is the mailed
+// initial one, never changed.
+func (rec keySentRecord) stillInitial(pw string) bool {
+	return rec.Initial && !rec.HeldByUser && rec.Fingerprint != "" && rec.Fingerprint == keyFingerprint(pw)
+}
+
+// backupsLink is the dashboard's Backups page, on one engine's tab, as a path for the
+// bell's buttons.
+func backupsLink(engine string) string {
+	return "/settings/backups?engine=" + url.QueryEscape(engine)
 }
 
 // keyFingerprint is the receipt's name for a key. See keySentRecord.Fingerprint.
@@ -255,10 +277,31 @@ func keyMailSubject(spec apps.SecretSpec) string {
 	return "Your " + secretName(spec)
 }
 
-func keyMailBody(spec apps.SecretSpec, pw string) string {
-	body := "This is the " + secretName(spec) + " for the backups on your server.\n\n" +
-		pw + "\n\n" +
-		"Store it somewhere safe and then delete this email.\n\n"
+// keyMailBody is the message. An initial password — created by the host so that backups
+// could start the first night, never chosen by the owner — says so, and asks for it to be
+// changed: this mail is a plaintext copy in a relay and an inbox, and changing the
+// password (the master key stays, every backup stays readable) is what retires it.
+// changeURL, when the box knows its address, is where to do that.
+func keyMailBody(spec apps.SecretSpec, pw string, initial bool, changeURL string) string {
+	name := secretName(spec)
+	var body string
+	if initial {
+		body = "This is the initial " + name + " for the backups on your server. It was created for you " +
+			"so that your backups could start right away.\n\n" +
+			pw + "\n\n" +
+			"Store it somewhere safe, then change it: this copy has travelled by email. Changing it keeps " +
+			"every backup readable — only the password that opens them changes — and this one stops working.\n\n"
+		if changeURL != "" {
+			body += "Change it here: " + changeURL + "\n\n"
+		} else {
+			body += "Change it in your dashboard, under Settings → Backups.\n\n"
+		}
+		body += "Until then, keep this email somewhere safe.\n\n"
+	} else {
+		body = "This is the " + name + " for the backups on your server.\n\n" +
+			pw + "\n\n" +
+			"Store it somewhere safe and then delete this email.\n\n"
+	}
 	if spec.Label != "" {
 		body += "Keep its name with it: \"" + spec.Label + "\" is what the backup software asks for " +
 			"if you ever restore without this server.\n\n"
@@ -277,10 +320,24 @@ func keyMailBody(spec apps.SecretSpec, pw string) string {
 // The transport is passed in already resolved, so the receipt records the address the
 // mail actually went to.
 func sendKeyMail(cfg config.Config, smtp notify.SMTP, es engineSecret, pw string, auto bool) error {
-	if err := notify.Send(smtp, keyMailSubject(es.Spec), keyMailBody(es.Spec, pw)); err != nil {
+	// The automatic send is, from this release on, the first copy of a password the host
+	// created; a manual re-send of a password still in that state says the same thing,
+	// and keeps saying it until the owner changes it.
+	prev, hadPrev := readKeySent(cfg, es.Engine)
+	initial := auto || (hadPrev && prev.stillInitial(pw))
+	changeURL := ""
+	if d := cfg.AppDomain(); d != "" {
+		changeURL = "https://" + d + backupsLink(es.Engine)
+	}
+	if err := notify.Send(smtp, keyMailSubject(es.Spec), keyMailBody(es.Spec, pw, initial, changeURL)); err != nil {
 		return err
 	}
-	rec := keySentRecord{SentAt: time.Now(), To: smtp.To, Auto: auto, Fingerprint: keyFingerprint(pw)}
+	rec := keySentRecord{SentAt: time.Now(), To: smtp.To, Auto: auto, Fingerprint: keyFingerprint(pw), Initial: initial}
+	// A copy the owner asked for, of a password they typed in themselves, is still theirs:
+	// the button must not turn their own password back into one the box nags about.
+	if !auto && hadPrev && prev.HeldByUser && prev.Fingerprint == rec.Fingerprint {
+		rec.HeldByUser, rec.Initial = true, false
+	}
 	if err := writeKeySent(cfg, es.Engine, rec); err != nil {
 		log.Printf("backup: %s: secret mailed but the receipt could not be written: %v", es.Engine, err)
 	}
@@ -587,6 +644,9 @@ func (s *Server) handleChangeSecret(w http.ResponseWriter, r *http.Request) {
 
 	s.recordKeyHeldByUser(id)
 	s.resolveSecretIncident(id)
+	if s.incidents != nil {
+		s.incidents.Resolve(initialSecretIncidentID(id))
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "changed"})
 }
 
@@ -602,6 +662,11 @@ func (s *Server) backupBusy() bool {
 
 // secretIncidentID is the "only on this box" incident for one engine.
 func secretIncidentID(engine string) string { return incident.KindBackupSecret + ":" + engine }
+
+// initialSecretIncidentID is the "change your initial password" incident for one engine.
+func initialSecretIncidentID(engine string) string {
+	return incident.KindBackupSecretInitial + ":" + engine
+}
 
 func (s *Server) resolveSecretIncident(engine string) {
 	if s.incidents != nil {
@@ -629,12 +694,12 @@ func (s *Server) checkBackupSecrets(ctx context.Context, d *detector) {
 		escrowed[es.Engine] = true
 		id := secretIncidentID(es.Engine)
 		pw, err := es.read()
-		alone := err == nil && !s.secretCovered(es.Engine, pw)
-		if alone {
-			if p, ok := engineByID(s.engines, es.Engine); ok && p.Status(ctx).NeedsRecovery {
-				alone = false
-			}
+		recovering := false
+		if p, ok := engineByID(s.engines, es.Engine); ok && err == nil && p.Status(ctx).NeedsRecovery {
+			recovering = true
 		}
+		alone := err == nil && !s.secretCovered(es.Engine, pw) && !recovering
+		s.checkInitialSecret(es, err == nil && !recovering, pw)
 		if !d.settled(id, alone) {
 			if !alone {
 				s.incidents.Resolve(id)
@@ -648,17 +713,48 @@ func (s *Server) checkBackupSecrets(ctx context.Context, d *detector) {
 			Detail: "The " + name + " is the only thing that can open your backups, and no copy of it has left this server. " +
 				"If the server is lost, the backups are lost with it.\n\n" +
 				"Open Settings → Backups to copy it somewhere safe, or to have it emailed to you.",
-			Args: map[string]string{"engine": es.Engine, "secret": name},
+			Args:      map[string]string{"engine": es.Engine, "secret": name},
+			ActionURL: backupsLink(es.Engine),
 		})
 	}
 	// An engine that stopped escrowing, or left the set, has nothing above to close its
-	// incident.
+	// incidents.
 	for _, inc := range s.incidents.Snapshot().Open {
-		if inc.Kind != incident.KindBackupSecret {
+		if inc.Kind != incident.KindBackupSecret && inc.Kind != incident.KindBackupSecretInitial {
 			continue
 		}
-		if !escrowed[strings.TrimPrefix(inc.ID, incident.KindBackupSecret+":")] {
+		if !escrowed[strings.TrimPrefix(inc.ID, inc.Kind+":")] {
 			s.incidents.Resolve(inc.ID)
 		}
 	}
+}
+
+// checkInitialSecret keeps "change your initial password" in the bell while the engine
+// is still opened by the password the host created and Maison mailed (the receipt's
+// Initial, for the password now on disk). Changing it writes a HeldByUser receipt and
+// closes this; so does anything that replaces the password, since the receipt then no
+// longer names it.
+//
+// A warning: the box is backing up, and nothing is failing. It is not settled over
+// passes like the "only on this server" one, because it is only ever true after the
+// mail went out — there is no boot-time race to wait out.
+func (s *Server) checkInitialSecret(es engineSecret, readable bool, pw string) {
+	id := initialSecretIncidentID(es.Engine)
+	rec, sent := readKeySent(s.cfg, es.Engine)
+	if !readable || !sent || !rec.stillInitial(pw) {
+		s.incidents.Resolve(id)
+		return
+	}
+	name := secretName(es.Spec)
+	s.incidents.Report(incident.Report{
+		ID: id, Kind: incident.KindBackupSecretInitial, Severity: incident.Warning,
+		Title: "Change the initial " + name + " of your backups",
+		Detail: "Your backups are running, protected by an initial " + name + " that was created for you " +
+			"and sent to you by email. Change it, so that the copy in your mailbox no longer opens them: " +
+			"every backup stays readable, only the password changes.\n\n" +
+			"Open Settings → Backups, choose a new " + name + " and keep it somewhere safe.",
+		Args:        map[string]string{"engine": es.Engine, "secret": name},
+		ActionURL:   backupsLink(es.Engine),
+		ActionLabel: "Change it",
+	})
 }

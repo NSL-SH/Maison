@@ -10,6 +10,8 @@
     ackIncident,
     dismissIncident,
     incidentLabel,
+    incidentActionLabel,
+    followIncidentAction,
   } from '../stores/incidents'
   import { canInstall, installed, installHelp, isIOSSafari, promptInstall } from '../stores/pwa'
   import { feedback, feedbackOpen, loadFeedback } from '../stores/feedback'
@@ -165,7 +167,9 @@
                   {#if inc.detail}<p class="detail">{inc.detail}</p>{/if}
                   <p class="meta">{$t('notifications_since', { when: when(inc.since) })}</p>
                   <div class="row-actions">
-                    {#if inc.kind.startsWith('backup.')}
+                    {#if inc.action_url}
+                      <button class="primary" onclick={() => { drawer = false; followIncidentAction(inc) }}>{incidentActionLabel($t, inc)}</button>
+                    {:else if inc.kind.startsWith('backup.')}
                       <button class="primary" onclick={() => go('backups')}>{$t('notifications_open_backups')}</button>
                     {/if}
                     {#if !inc.acked}

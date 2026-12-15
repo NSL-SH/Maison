@@ -159,6 +159,7 @@ immediately would find half of them unhealthy every time Maison restarted.
 | `backup.engine` | `backup.engine` | The chosen engine is kopia and its repository is not connected |
 | `backup.recovery:<engine>` | `backup.recovery` | The engine's storage holds backups this box has no key for. Critical, not gated on the schedule; supersedes `backup.engine` for that engine |
 | `backup.secret-missing:<engine>` | `backup.secret-missing` | The engine's storage is provisioned and empty, waiting for the owner to choose its password. Warning, not gated on the schedule; supersedes `backup.engine` for that engine; closed by `POST /api/backup/engines/{id}/init` |
+| `backup.secret-initial:<engine>` | `backup.secret-initial` | The engine is still opened by the initial password the host created and Maison mailed automatically (the receipt's `initial`, for the password now on disk). Warning, button to `/settings/backups?engine=<engine>`; closed by changing the password (`POST /api/backup/engines/{id}/secret`). Never raised for a password mailed before 1.1.150: those receipts carry no `initial`. See backup.md › "The initial password" |
 | `backup.paused` | `backup.paused` | Backups on and paused (after a recovery). Warning. While paused, `backup.stale` is not raised |
 | `disk.full:<device>` | `disk.full` | Opens at 90% (97% is critical), clears below 85% |
 | `app.unhealthy:<app>` | `app.unhealthy` | Docker's health check failing, two passes running |
@@ -278,7 +279,7 @@ surface, so without mail it goes nowhere.
 
 ```
 GET    /api/incidents                 the whole register
-POST   /api/incidents                 assert one   {id, kind, severity, title, detail, args}
+POST   /api/incidents                 assert one   {id, kind, severity, title, detail, args, action_url, action_label}
 DELETE /api/incidents/{id}            clear one
 POST   /api/incidents/{id}/ack        hide the badge without resolving
 POST   /api/incidents/{id}/dismiss    close it until its reporter resolves it (the dashboard's Dismiss)
@@ -295,6 +296,22 @@ tested here, instead of each growing a mailer.
 **The reporter owns the ID.** The same problem must always carry the same ID or it
 will be announced twice; re-posting an open incident is the expected steady state for
 a caller on a cron, and costs nothing.
+
+**A reporter on the host uses the admin socket**, not HTTP: a host script cannot pass the
+gate, and `/api` only answers the dashboard's host. `maison incident set|clear` (config.md
+› "The admin socket and the `maison` CLI") reaches the same two handlers. The first such
+reporter is the mesh template's account check: `auth.local-account`, open while the
+box's Local Account is unclaimed and another login exists, closed on the claim, with a
+button to the deployment's account setup page (`ACCOUNT_SETUP_URL`).
+
+**An incident can carry an action.** `action_url` is where the owner goes to deal with
+it — a path on the dashboard (`/settings/backups?engine=kopia`) or an absolute http(s)
+URL, such as another component's setup page. Anything else (`//host`, `javascript:`, a
+relative path without `/`) is dropped and the incident has no button: a reporter's typo
+costs the button, never the incident. The dashboard shows it as the row's first button,
+labelled `incident_<kind>_action`, else `action_label`, else "Open"; the mail prints it
+under the entry, a dashboard path on the box's own address (none when the box has no
+domain). A changed action updates the open incident without a new mail.
 
 Like the rest of this API these routes are unauthenticated, and deliberately: the gate
 in front of Maison is the security boundary (see `onboarding.go`), and `rootHandler`'s

@@ -885,16 +885,19 @@ assuming the flags.
 
 ## Encryption and the master password
 
-> **The master password is chosen by the owner on the PCS and never reaches Yundera.**
+> **The master password lives on the PCS, and Yundera stores no copy of it.** The initial one
+> is created on the box and mailed to the owner, who is asked to change it.
 
 It lives in the engine directory — `repository.password` for kopia — mode 0600. It has to
 stay on the box — an unattended nightly backup cannot prompt for it.
 
-On a box provisioned since the new onboarding, the host side no longer generates it: it
-provisions the storage, leaves the repository uncreated, and the owner chooses the password
-— in the deployment's onboarding, or on Settings › Backups — before the first backup (see
-[Choosing the password](#choosing-the-password)). A box set up before that keeps the one
-the host generated, which Maison mails once on the first boot where it can (see below).
+On a Yundera box the host side generates it on empty storage and creates the repository, so
+backups run from the first night; Maison mails it once on the first boot where it can (see
+below), as an **initial** password that asks to be changed (see
+[The initial password](#the-initial-password)). From 2026-10-16 to the template release that
+followed 1.1.150, the host left the repository uncreated and the owner chose the password
+before the first backup; a deployment that still does that gets the
+[Choosing the password](#choosing-the-password) flow, which this release leaves unchanged.
 
 Either way the user takes their own copy: the dashboard shows the key on demand. Stated
 plainly, because it must be stated plainly to users too:
@@ -1039,6 +1042,29 @@ While an escrowed secret has no receipt matching the key on disk, a **warning** 
 `backup.secret:<engine>` says it exists only on this server. It waits for two detector passes, so a
 fresh box waiting for its relay before the first mail does not flash it, and is skipped while the
 engine waits for recovery — `backup.recovery` already says what is wrong there.
+
+#### The initial password
+
+The automatic send marks its receipt `"initial": true` (from 1.1.150). That is the host's
+password, created so backups could start, and the mail says so: it is the *initial* password,
+keep it, then change it — with a link to `/settings/backups?engine=<engine>` on the box's own
+address. It does not say "delete this email": until the change it is the only copy the owner has.
+
+While the receipt is `initial`, not `held_by_user`, and its fingerprint is the password on disk,
+a **warning** incident `backup.secret-initial:<engine>` stays open, with a *Change it* button to
+the same page. [Changing the password](#changing-the-repository-password) writes a
+`held_by_user` receipt and closes it at once; anything else that replaces the password (a space
+reset, a recovery) closes it on the next pass, since the receipt no longer names that password.
+Skipped while the engine waits for recovery.
+
+Only the automatic send sets the flag, so a box whose password was mailed before 1.1.150 is
+never asked to change it — by decision, not oversight: the warning is for new boxes. A manual
+re-send keeps the flag while the password is unchanged, and keeps `held_by_user` for a password
+the owner typed in: the button must not turn their own password into one the box nags about.
+
+What the change is: kopia re-wraps the repository's master key under the new password. The
+master key and every snapshot stay as they are; only the copy of the old password in the mailbox
+stops opening them.
 
 Written *after* a successful send, so a crash mid-send costs a duplicate mail rather than a key that
 is never handed over — the right way round. A malformed receipt reads as *already sent*, for the

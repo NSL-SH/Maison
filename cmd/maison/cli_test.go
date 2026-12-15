@@ -33,6 +33,13 @@ func TestParseCLI(t *testing.T) {
 		{"oidc remove immich", "", "POST", "/oidc/apps/immich/remove", ""},
 		{"oidc off immich", "", "POST", "/oidc/apps/immich/off", ""},
 		{"oidc on immich", "", "POST", "/oidc/apps/immich/on", ""},
+		{"incident set auth.local-account --kind auth.local-account --severity warning --title Create --action-url https://admin-x.nsl.sh/?onboarding=account --action-label Create", "", "POST", "/incidents",
+			`{"action_label":"Create","action_url":"https://admin-x.nsl.sh/?onboarding=account","id":"auth.local-account","kind":"auth.local-account","severity":"warning","title":"Create"}`},
+		// The detail on stdin, trimmed; a --detail flag wins over stdin.
+		{"incident set x --kind k", "  some text\n", "POST", "/incidents", `{"detail":"some text","id":"x","kind":"k"}`},
+		{"incident set x --kind k --detail flag", "ignored", "POST", "/incidents", `{"detail":"flag","id":"x","kind":"k"}`},
+		{"incident clear auth.local-account", "", "DELETE", "/incidents/auth.local-account", ""},
+		{"incident clear disk.full:/dev/sda1", "", "DELETE", "/incidents/disk.full:%2Fdev%2Fsda1", ""},
 		{"apps list", "", "GET", "/apps", ""},
 		{"apps install Guide", "", "POST", "/store/Guide/install", ""},
 		{"apps install Apps/Files", "", "POST", "/store/Files/install?apps_path=Apps", ""},
@@ -62,8 +69,15 @@ func TestParseCLIRefuses(t *testing.T) {
 		{"backup recover kopia extra", "pw\n"},  // too many arguments
 		{"backup status kopia", ""},             // status takes no engine
 		{"apps rm everything", ""},
-		{"apps install", ""},    // no reference
-		{"apps list extra", ""}, // list takes no argument
+		{"apps install", ""},                            // no reference
+		{"apps list extra", ""},                         // list takes no argument
+		{"incident set x", ""},                          // no kind
+		{"incident set --kind k", ""},                   // no id
+		{"incident set x --kind", ""},                   // flag without a value
+		{"incident set x --kind k --bogus v", ""},       // unknown flag
+		{"incident set x --kind k --severity info", ""}, // not a severity
+		{"incident clear", ""},                          // no id
+		{"incident clear a b", ""},                      // too many
 	} {
 		if _, _, _, err := parseCLI(strings.Fields(c.args), strings.NewReader(c.stdin)); err == nil {
 			t.Errorf("%q accepted", c.args)
