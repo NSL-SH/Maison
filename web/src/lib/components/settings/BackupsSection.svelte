@@ -58,7 +58,6 @@
     runBackupNow,
     emailEngineSecret,
     showEngineSecret,
-    changeEngineSecret,
     generateSecret,
     recoverBackupEngine,
     initBackupEngine,
@@ -91,7 +90,10 @@
   import UserDataCard from './UserDataCard.svelte'
   import InfoTip from '../InfoTip.svelte'
   import { apps } from '../../stores/apps'
-  import { settingsEngine } from '../../stores/ui'
+  import { settingsEngine, settingsDialog } from '../../stores/ui'
+  import { clearDialog } from '../../route'
+  import { incidents, loadIncidents } from '../../stores/incidents'
+  import BackupPasswordDialog from './BackupPasswordDialog.svelte'
 
   /** A plain deep copy of a value that may be reactive.
    *
@@ -117,7 +119,9 @@
     const asked = $settingsEngine
     if (asked && engines.some((e) => e.engine === asked)) {
       tab = asked
+      if ($settingsDialog === 'password') pwDialog = asked
       settingsEngine.set('')
+      settingsDialog.set('')
     }
   })
   let free = $state<number | null>(null)
@@ -376,69 +380,27 @@
   }
 
   // --- changing the key ---------------------------------------------------------------
-  // Replaces the key that opens the repository. Every existing backup stays readable
-  // with the new one; the old one — including any copy that was emailed — stops working.
-  //
-  // The new key is NOT emailed: retiring a copy that travelled through a mail relay is
-  // the usual reason to change it, and mailing the replacement the same way would undo
-  // that. So the user takes the copy here, proves it by entering it a second time, and
-  // says they have saved it before anything is sent.
-  let changeOpen = $state(false)
-  let newSecret = $state('')
-  let newSecretRepeat = $state('')
-  let secretSaved = $state(false)
-  let changing = $state(false)
-  let changeError = $state('')
-  let newCopied = $state(false)
+  // Replaces the key that opens the repository, in its own dialog
+  // (BackupPasswordDialog): every existing backup stays readable with the new one; the
+  // old one — including any copy that was emailed — stops working. Opened from the
+  // button below the key, and by a link (the "change the initial password"
+  // notification and mail: ?engine=<id>&dialog=password).
+  let pwDialog = $state('')
+  // Whether that engine's password is still the initial one the host made: the
+  // dialog then says so, in the words of the notification that sent the owner here.
+  const pwInitial = $derived(!!pwDialog && $incidents.open.some((i) => i.id === `backup.secret-initial:${pwDialog}`))
 
-  function resetChange() {
-    newSecret = ''
-    newSecretRepeat = ''
-    secretSaved = false
-    changeError = ''
-    newCopied = false
+  function closePwDialog() {
+    pwDialog = ''
+    clearDialog()
   }
 
-  function generate() {
-    newSecret = generateSecret()
-    newSecretRepeat = ''
-    newCopied = false
-  }
-
-  async function copyNewSecret() {
-    try {
-      await navigator.clipboard.writeText(newSecret)
-      newCopied = true
-    } catch {
-      newCopied = false
-    }
-  }
-
-  const newSecretTooShort = $derived(newSecret.trim().length > 0 && newSecret.trim().length < 16)
-  const newSecretMismatch = $derived(newSecretRepeat.length > 0 && newSecretRepeat.trim() !== newSecret.trim())
-  const canChange = $derived(
-    !changing && newSecret.trim().length >= 16 && newSecretRepeat.trim() === newSecret.trim() && secretSaved,
-  )
-
-  async function changeSecret(id: string) {
-    changing = true
-    changeError = ''
-    keyNote = ''
-    try {
-      await changeEngineSecret(id, newSecret.trim())
-      resetChange()
-      changeOpen = false
-      hideKey()
-      keyNote = $t('backup_secret_changed')
-      await loadStatus()
-    } catch (e) {
-      // 409 is a run in progress or a repository in no state to change; 400 here is
-      // the box's own key no longer opening the repository. Both carry the server's
-      // sentence, which is the useful one.
-      changeError = (e as Error).message
-    } finally {
-      changing = false
-    }
+  async function pwChanged() {
+    hideKey()
+    keyNote = $t('backup_secret_changed')
+    clearDialog()
+    await loadStatus()
+    await loadIncidents()
   }
 
   // --- setting the first password ---------------------------------------------------
@@ -1731,56 +1693,9 @@
       </p>
 
       {#if info.can_change_secret && info.has_key}
-        <details class="change-secret" bind:open={changeOpen} ontoggle={() => !changeOpen && resetChange()}>
-          <summary>{$t('backup_secret_change', { name: secretName })}</summary>
-          <!-- Said plainly, because both halves surprise people: nothing old is lost, and
-               the copy they were emailed stops working. And what it is not: the backups
-               are not re-encrypted. -->
-          <p class="hint">{$t('backup_secret_change_explain', { name: secretName })}</p>
-          <form
-            class="recover-form change-form"
-            onsubmit={(e) => {
-              e.preventDefault()
-              changeSecret(info.id)
-            }}
-          >
-            <div class="key">
-              <input
-                type="text"
-                autocomplete="off"
-                spellcheck="false"
-                placeholder={$t('backup_secret_new_placeholder')}
-                aria-label={$t('backup_secret_new_placeholder')}
-                bind:value={newSecret}
-                oninput={() => (newCopied = false)}
-                disabled={changing}
-              />
-              <button type="button" onclick={generate} disabled={changing}>{$t('backup_secret_generate')}</button>
-              <button type="button" onclick={copyNewSecret} disabled={changing || !newSecret}>
-                {newCopied ? $t('copied') : $t('copy')}
-              </button>
-            </div>
-            {#if newSecretTooShort}<p class="err at-form">{$t('backup_secret_too_short')}</p>{/if}
-            <input
-              type="password"
-              autocomplete="off"
-              spellcheck="false"
-              placeholder={$t('backup_secret_repeat_placeholder')}
-              aria-label={$t('backup_secret_repeat_placeholder')}
-              bind:value={newSecretRepeat}
-              disabled={changing}
-            />
-            {#if newSecretMismatch}<p class="err at-form">{$t('backup_secret_mismatch')}</p>{/if}
-            <label class="check">
-              <input type="checkbox" bind:checked={secretSaved} disabled={changing} />
-              {$t('backup_secret_saved', { name: secretName })}
-            </label>
-            <button class="go" type="submit" disabled={!canChange}>
-              {changing ? $t('backup_secret_changing') : $t('backup_secret_change_submit')}
-            </button>
-          </form>
-          {#if changeError}<p class="err at-form">{changeError}</p>{/if}
-        </details>
+        <button type="button" class="change-secret" onclick={() => (pwDialog = info.id)}>
+          {$t('backup_secret_change', { name: secretName })}
+        </button>
       {/if}
 {/snippet}
 
@@ -1788,6 +1703,10 @@
      reinstalled, its apps are probably empty, and the next nightly run would save that.
      Modal on purpose — it is the one moment the answer matters, and a choice the user
      can click past is a choice the schedule makes for them at 03:30. -->
+{#if pwDialog}
+  <BackupPasswordDialog engine={pwDialog} name={secretName} initial={pwInitial} onclose={closePwDialog} ondone={pwChanged} />
+{/if}
+
 {#if recovered}
   <div class="backdrop sheet-backdrop" role="presentation">
     <div class="dialog sheet" role="dialog" aria-modal="true" aria-labelledby="recovered-title">
@@ -2504,35 +2423,14 @@
      the one sense that matters — the old copy stops working. */
   .change-secret {
     margin-top: 0.9rem;
-  }
-  .change-secret summary {
-    cursor: pointer;
-    font-size: 0.9rem;
-    color: var(--text);
-  }
-  .change-secret .hint {
-    margin-top: 0.5rem;
-  }
-  .change-form {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .change-form .key {
-    margin: 0;
-    padding: 0;
-    background: none;
-    border: 0;
-    flex-wrap: wrap;
-  }
-  .change-form .check input {
-    flex: none;
-    min-width: 0;
-  }
-  .change-form .go {
     align-self: flex-start;
-  }
-  .change-form .err.at-form {
-    margin: 0;
+    padding: 0.5rem 0.9rem;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--text);
+    font-size: 0.9rem;
+    cursor: pointer;
   }
   .recovery a {
     color: var(--primary);

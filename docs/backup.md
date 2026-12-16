@@ -1047,12 +1047,14 @@ engine waits for recovery — `backup.recovery` already says what is wrong there
 
 The automatic send marks its receipt `"initial": true` (from 1.1.150). That is the host's
 password, created so backups could start, and the mail says so: it is the *initial* password,
-keep it, then change it — with a link to `/settings/backups?engine=<engine>` on the box's own
-address. It does not say "delete this email": until the change it is the only copy the owner has.
+keep it, then change it — with a link to `/settings/backups?engine=<engine>&dialog=password`
+on the box's own address, which opens the change-password dialog over the Backups page. It does not say "delete this email": until the change it is the only copy the owner has.
 
 While the receipt is `initial`, not `held_by_user`, and its fingerprint is the password on disk,
 a **warning** incident `backup.secret-initial:<engine>` stays open, with a *Change it* button to
-the same page. [Changing the password](#changing-the-repository-password) writes a
+the same dialog. The dialog (`BackupPasswordDialog.svelte`) is the page's only change form: the
+new password with show / generate / copy icons (the generator makes 20 characters of A–Z, a–z,
+0–9 with one of each, no separators), a second entry only when typed, *I saved it*, done. [Changing the password](#changing-the-repository-password) writes a
 `held_by_user` receipt and closes it at once; anything else that replaces the password (a space
 reset, a recovery) closes it on the next pass, since the receipt no longer names that password.
 Skipped while the engine waits for recovery.

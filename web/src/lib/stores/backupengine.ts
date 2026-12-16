@@ -328,12 +328,34 @@ export function changeEngineSecret(id: string, key: string): Promise<unknown> {
   return api.post(secretPath(id), { key, confirmed: true })
 }
 
-/** A new key for the change form: 33 random bytes, base64 — the same shape the host
- *  side generates, so a key made here is no weaker than the one it replaces. */
+/** A new key for the change and first-password forms, in a password manager's
+ *  pattern (Bitwarden's default): A–Z, a–z and 0–9 with at least one of each, no
+ *  symbols (awkward on AZERTY and phone keyboards) and no separators. 20 characters
+ *  (~119 bits): the backup password has a 16-character floor and nobody can recover
+ *  it. Unbiased: bytes past the last full multiple of the set are rejected. */
+const SECRET_SETS = ['ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz', '0123456789']
+const SECRET_ALPHABET = SECRET_SETS.join('')
+export const SECRET_LENGTH = 20
+
+function randomBelow(n: number): number {
+  const buf = new Uint8Array(1)
+  const limit = 256 - (256 % n)
+  for (;;) {
+    crypto.getRandomValues(buf)
+    if (buf[0] < limit) return buf[0] % n
+  }
+}
+
 export function generateSecret(): string {
-  const bytes = new Uint8Array(33)
-  crypto.getRandomValues(bytes)
-  return btoa(String.fromCharCode(...bytes))
+  const pick = (chars: string) => chars[randomBelow(chars.length)]
+  const out = SECRET_SETS.map(pick)
+  while (out.length < SECRET_LENGTH) out.push(pick(SECRET_ALPHABET))
+  // Fisher–Yates, so the guaranteed characters are not always first.
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = randomBelow(i + 1)
+    ;[out[i], out[j]] = [out[j], out[i]]
+  }
+  return out.join('')
 }
 
 /** What reconnecting to an existing repository found there. `pinned` can fall short of

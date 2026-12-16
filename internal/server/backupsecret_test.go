@@ -207,8 +207,8 @@ func TestTheInitialSecretIncident(t *testing.T) {
 			got = inc
 		}
 	}
-	if got.ActionURL != "/settings/backups?engine=kopia" || got.Severity != incident.Warning {
-		t.Errorf("incident = %+v, want a warning with a button to the engine's tab", got)
+	if got.ActionURL != "/settings/backups?engine=kopia&dialog=password" || got.Severity != incident.Warning {
+		t.Errorf("incident = %+v, want a warning with a button to the change-password dialog", got)
 	}
 
 	// An engine waiting for recovery has no initial password to change.

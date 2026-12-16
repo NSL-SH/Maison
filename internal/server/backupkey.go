@@ -160,6 +160,12 @@ func backupsLink(engine string) string {
 	return "/settings/backups?engine=" + url.QueryEscape(engine)
 }
 
+// changePasswordLink is the same page with that engine's change-password dialog open:
+// the initial-password notification's button and mail link.
+func changePasswordLink(engine string) string {
+	return backupsLink(engine) + "&dialog=password"
+}
+
 // keyFingerprint is the receipt's name for a key. See keySentRecord.Fingerprint.
 func keyFingerprint(pw string) string {
 	sum := sha256.Sum256([]byte(pw))
@@ -327,7 +333,7 @@ func sendKeyMail(cfg config.Config, smtp notify.SMTP, es engineSecret, pw string
 	initial := auto || (hadPrev && prev.stillInitial(pw))
 	changeURL := ""
 	if d := cfg.AppDomain(); d != "" {
-		changeURL = "https://" + d + backupsLink(es.Engine)
+		changeURL = "https://" + d + changePasswordLink(es.Engine)
 	}
 	if err := notify.Send(smtp, keyMailSubject(es.Spec), keyMailBody(es.Spec, pw, initial, changeURL)); err != nil {
 		return err
@@ -752,9 +758,9 @@ func (s *Server) checkInitialSecret(es engineSecret, readable bool, pw string) {
 		Detail: "Your backups are running, protected by an initial " + name + " that was created for you " +
 			"and sent to you by email. Change it, so that the copy in your mailbox no longer opens them: " +
 			"every backup stays readable, only the password changes.\n\n" +
-			"Open Settings → Backups, choose a new " + name + " and keep it somewhere safe.",
+			"Choose a new " + name + " with the button below and keep it somewhere safe.",
 		Args:        map[string]string{"engine": es.Engine, "secret": name},
-		ActionURL:   backupsLink(es.Engine),
+		ActionURL:   changePasswordLink(es.Engine),
 		ActionLabel: "Change it",
 	})
 }

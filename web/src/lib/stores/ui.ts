@@ -26,6 +26,9 @@ export const settingsSection = writable<string>('domain')
 // notification's button, or the link in the initial-password mail. '' = none, and
 // the Backups page picks its own tab. Also driven by lib/route.ts.
 export const settingsEngine = writable<string>('')
+// A dialog a link asked the Backups page to open over that engine ('password': the
+// change-password dialog). Consumed like settingsEngine.
+export const settingsDialog = writable<string>('')
 
 // The app whose Settings modal is open (null = closed). `tab` optionally selects
 // which panel opens first — set by the launch page's deep-links (?panel=logs).

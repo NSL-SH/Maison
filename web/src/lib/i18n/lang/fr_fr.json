@@ -990,5 +990,13 @@
   "backups_last_copy_some": "Aucune autre destination ne garde de sauvegarde de {list} : ce sont les dernières.",
   "backups_space_later": "Ce stockage libère l'espace lors de son propre nettoyage, pas immédiatement.",
   "backups_deleted_n": "{count} sauvegardes supprimées.",
-  "backups_delete_partial": "{failed} sauvegardes n'ont pas pu être supprimées : {error}"
+  "backups_delete_partial": "{failed} sauvegardes n'ont pas pu être supprimées : {error}",
+  "password_show": "Afficher",
+  "password_hide": "Masquer",
+  "password_generate": "Générer un mot de passe",
+  "password_generator_hint": "Utilisez le générateur ↻ pour créer un mot de passe fort et unique.",
+  "backup_pw_title_initial": "Choisissez votre propre {name}",
+  "backup_pw_intro_initial": "Vos sauvegardes tournent déjà, protégées par un {name} initial créé pour vous et envoyé par e-mail. Choisissez le vôtre : toutes les sauvegardes restent lisibles, et la copie dans votre boîte mail ne les ouvre plus.",
+  "backup_pw_later": "Plus tard",
+  "backup_pw_done_title": "C’est fait"
 }

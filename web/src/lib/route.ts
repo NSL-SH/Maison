@@ -10,6 +10,9 @@
 //   /settings/<section>        the settings page, on that section
 //   /settings/backups?engine=<id>  ...on one backup engine's tab (a notification's
 //                              button, the initial-password mail)
+//   /settings/backups?engine=<id>&dialog=password
+//                              ...with that engine's change-password dialog open
+//                              (the "change the initial password" notification)
 //
 // e.g. /store/git.example.org/appstore/archive/main.zip/-/Apps/FileBrowser
 //
@@ -21,7 +24,7 @@
 //
 // State lives in the `storeOpen` / `storeApp` / `settingsOpen` / `settingsSection`
 // ui stores; this module is the only place that reads or writes the URL.
-import { storeOpen, storeApp, settingsOpen, settingsSection, settingsEngine } from './stores/ui'
+import { storeOpen, storeApp, settingsOpen, settingsSection, settingsEngine, settingsDialog } from './stores/ui'
 import { CATALOG, parseRef, refPath, type StoreRef } from './storeref'
 
 // The settings sections, in the order the page's rail lists them. This is the URL
@@ -54,9 +57,10 @@ export interface Route {
   ref: StoreRef // store: ref.id === '' = the catalog
   section: SettingsSection // settings: which section is showing
   engine: string // settings › backups: the engine tab a link asked for, '' = none
+  dialog: string // settings › backups: a dialog a link asked for ('password'), '' = none
 }
 
-const DASHBOARD: Route = { view: 'dashboard', ref: CATALOG, section: 'domain', engine: '' }
+const DASHBOARD: Route = { view: 'dashboard', ref: CATALOG, section: 'domain', engine: '', dialog: '' }
 
 export function parse(url: URL): Route {
   const seg = url.pathname.split('/').filter(Boolean)
@@ -74,14 +78,18 @@ export function parse(url: URL): Route {
     // opens the first one — href() then normalises the URL to match what's shown.
     const section = isSection(seg[1] ?? '') ? (seg[1] as SettingsSection) : SETTINGS_SECTIONS[0]
     const engine = section === 'backups' ? (url.searchParams.get('engine') ?? '') : ''
-    return { ...DASHBOARD, view: 'settings', section, engine }
+    const dialog = engine && url.searchParams.get('dialog') === 'password' ? 'password' : ''
+    return { ...DASHBOARD, view: 'settings', section, engine, dialog }
   }
   return DASHBOARD
 }
 
 export function href(r: Route): string {
   if (r.view === 'settings') {
-    const q = r.section === 'backups' && r.engine ? `?engine=${encodeURIComponent(r.engine)}` : ''
+    const q =
+      r.section === 'backups' && r.engine
+        ? `?engine=${encodeURIComponent(r.engine)}${r.dialog ? `&dialog=${encodeURIComponent(r.dialog)}` : ''}`
+        : ''
     return `/settings/${r.section}${q}`
   }
   if (r.view !== 'store') return '/'
@@ -99,6 +107,7 @@ function apply(r: Route) {
   settingsOpen.set(r.view === 'settings')
   if (r.view === 'settings') settingsSection.set(r.section)
   settingsEngine.set(r.view === 'settings' ? r.engine : '')
+  settingsDialog.set(r.view === 'settings' ? r.dialog : '')
 }
 
 // Each history entry we create carries how deep into *our* stack it is. depth 0 is
@@ -124,6 +133,15 @@ export const closeStore = () => go(DASHBOARD)
 export const openSettings = (section: SettingsSection = SETTINGS_SECTIONS[0]) =>
   go({ ...DASHBOARD, view: 'settings', section })
 export const closeSettings = () => go(DASHBOARD)
+
+/** A dialog a link opened has been dealt with: drop it from the address (replacing
+ *  the entry, not pushing one), so a reload or Back does not open it again. */
+export function clearDialog() {
+  const r = parse(new URL(location.href))
+  if (!r.dialog) return
+  const next = { ...r, dialog: '' }
+  history.replaceState({ ...next, depth: depth() } satisfies Entry, '', href(next))
+}
 
 /** Follow a path on the dashboard itself — a notification's action. Anything the
  *  router does not know lands on the dashboard, as a typed URL would. */

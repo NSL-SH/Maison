@@ -990,5 +990,13 @@
   "backups_last_copy_some": "No other destination holds backups of {list}: these are the last ones.",
   "backups_space_later": "This storage frees the space during its own clean-up, not straight away.",
   "backups_deleted_n": "Deleted {count} backups.",
-  "backups_delete_partial": "{failed} backups could not be deleted: {error}"
+  "backups_delete_partial": "{failed} backups could not be deleted: {error}",
+  "password_show": "Show",
+  "password_hide": "Hide",
+  "password_generate": "Generate a password",
+  "password_generator_hint": "Use the generator ↻ to create a strong, unique password.",
+  "backup_pw_title_initial": "Choose your own {name}",
+  "backup_pw_intro_initial": "Your backups already run, protected by an initial {name} that was created for you and emailed to you. Choose your own: every backup stays readable, and the copy in your mailbox stops opening them.",
+  "backup_pw_later": "Later",
+  "backup_pw_done_title": "Done"
 }
