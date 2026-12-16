@@ -360,7 +360,7 @@
   "backup_key_held_by_user": "You entered this key yourself, so it was not emailed. Keep your copy safe.",
   "backup_secret_change": "Change the {name}",
   "backup_secret_change_explain": "Replaces the {name} that opens your backups. Every existing backup stays readable with the new one; the current one — including any copy that was emailed — stops working immediately. Existing backups are not re-encrypted. The new one is not emailed: save it yourself before you continue.",
-  "backup_secret_new_placeholder": "New password (at least 16 characters)",
+  "backup_secret_new_placeholder": "New password, 16+ characters",
   "backup_secret_generate": "Generate",
   "backup_secret_repeat_placeholder": "Enter it again",
   "backup_secret_too_short": "Use at least 16 characters.",

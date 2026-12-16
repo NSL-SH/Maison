@@ -121,6 +121,10 @@
   }
   .entry input {
     padding-right: 6.6rem;
+    text-overflow: ellipsis;
+  }
+  /* A password reads best in monospace (no l/1 or O/0 doubt); the placeholder is prose. */
+  .entry input:not(:placeholder-shown) {
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   }
   .icons {
