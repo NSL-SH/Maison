@@ -107,6 +107,10 @@ export interface App {
   remove?: number
   /** Set when an uninstall failed; the tile shows the error until dismissed. */
   uninstall_error?: string
+  /** This app is one of the box's backup engines (the Kopia app on a stock box):
+   *  uninstalling it takes the engine's repository and password with it, so the
+   *  uninstall dialog asks for an extra confirmation. Overlaid by the server. */
+  backup_engine?: boolean
   /** True while a backup or restore is in flight: the tile shows the same one
    *  bar again, in its own colour. */
   backing_up?: boolean
@@ -257,15 +261,25 @@ export async function appAction(id: string, action: 'start' | 'stop' | 'restart'
  *  receives uninstalls removes the app without a backup.
  *  `zip` only means anything to the local engine (see UninstallDialog).
  *
- *  The request returns as soon as the uninstall is *accepted*, not when it is
- *  done: from there the tile carries its progress (a red bar — backing up, then
- *  archiving, then removing) over the live app list, so nothing has to wait on an
- *  upload that can run for minutes. A rejection (an app that declares it cannot be
- *  uninstalled) still surfaces
- *  here, as a throw. */
-export async function uninstallApp(id: string, zip = false): Promise<void> {
-  await api.del<{ status: string }>(`/api/apps/${encodeURIComponent(id)}?zip=${zip}`)
-  await loadApps()
+ *  Fire and forget: the caller does not wait on anything. The tile turns to its red
+ *  "backing up" bar at once (optimistically, until the live app list takes over) and
+ *  carries the uninstall to the end — backing up, archiving, removing — or its failure.
+ *  An up-front refusal (an app that cannot be uninstalled, or whose folder holds the
+ *  backups) is recorded on the tile by the server; a request that never reached it
+ *  is recorded on the tile here. Nothing throws. */
+export function uninstallApp(id: string, zip = false): void {
+  setTile(id, { uninstalling: true, phase: 'backup', uninstall_backup: -1, uninstall_error: undefined })
+  api.del<{ status: string }>(`/api/apps/${encodeURIComponent(id)}?zip=${zip}`).catch(async (e) => {
+    // The server's state wins: a refusal is already on its tile. Only when it holds
+    // no error for this app (the request was lost) is the error ours to show.
+    await loadApps()
+    const a = get(apps).find((x) => x.id === id)
+    if (a && !a.uninstall_error) setTile(id, { uninstalling: false, phase: 'error', uninstall_error: String(e) })
+  })
+}
+
+function setTile(id: string, patch: Partial<App>): void {
+  apps.update((list) => list.map((a) => (a.id === id ? { ...a, ...patch } : a)))
 }
 
 /** Uninstall an app WITHOUT backing it up: its containers and its data are deleted.

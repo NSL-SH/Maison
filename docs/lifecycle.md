@@ -411,10 +411,14 @@ hides it against a remote engine, where a zip would defeat deduplication.
 ### Detached, like an install
 
 `DELETE /api/apps/{id}` **starts** the uninstall and returns `202 Accepted`; only an
-up-front refusal (an app declaring `lifecycle.uninstallable: false` → `403`) is answered
-synchronously. The work runs
+up-front refusal (an app declaring `lifecycle.uninstallable: false`, or the app whose
+folder holds the backups → `403`) is answered synchronously. The work runs
 on a background context, so it survives the request, and the confirmation dialog
-closes at once instead of blocking the dashboard on a zip that can take minutes.
+closes on click without waiting for the request at all: the tile turns red at once and
+carries everything after. A refusal is therefore also recorded on the tile, as a failed
+uninstall the user dismisses — the `403` is for API callers, the dashboard never reads
+it. The dialog's one gate is local: uninstalling a backup engine (the app list marks it
+`backup_engine`) needs its acknowledgement ticked first.
 
 Progress rides the live app list exactly the way an install's does — the tracker
 lives in `apps.Registry` (`StartUninstall` / `Uninstalls` / `ClearUninstall`), and

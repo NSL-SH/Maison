@@ -922,6 +922,9 @@ func (s *Server) listApps(ctx context.Context) []apps.App {
 	}
 	list = overlayUninstalls(list, s.apps.Uninstalls())
 	list = overlayBackups(list, s.apps.Backups())
+	if s.engines != nil {
+		list = overlayEngines(list, s.engines.IDs())
+	}
 	if s.installer != nil {
 		list = overlayUpdates(list, s.installer.Updates())
 	}
@@ -1051,6 +1054,22 @@ func overlayUninstalls(list []apps.App, uninstalls []apps.UninstallState) []apps
 		list[i].Remove = st.Remove
 		list[i].Phase = st.Phase
 		list[i].UninstallError = st.Error
+	}
+	return list
+}
+
+// overlayEngines marks the apps that are backup engines. An engine's ID is its app's
+// compose project name; the local engine has no app and matches nothing.
+func overlayEngines(list []apps.App, engineIDs []string) []apps.App {
+	if len(engineIDs) == 0 {
+		return list
+	}
+	is := make(map[string]bool, len(engineIDs))
+	for _, id := range engineIDs {
+		is[id] = true
+	}
+	for i := range list {
+		list[i].BackupEngine = is[list[i].ID]
 	}
 	return list
 }

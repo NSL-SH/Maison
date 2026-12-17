@@ -14,8 +14,6 @@
   const extensions = $derived($apps.filter((a) => a.parent === target.id))
 
   let zip = $state(false)
-  let busy = $state(false)
-  let error = $state('')
 
   /** Where this uninstall's backup will be written, so the dialog can say so.
    *
@@ -29,20 +27,21 @@
    *  backup — and so is a ticked engine that is not installed, which makes the server
    *  refuse; `missing` is what tells those two apart.
    *
-   *  A status call that does not answer leaves `loaded` false and the copy falls back
-   *  to the generic wording: the uninstall still works, and the server resolves the
-   *  engines itself. */
+   *  It is information only: nothing waits on it. Until the status call answers (or if
+   *  it never does) the copy is the generic wording, and the button works all along —
+   *  the server resolves the engines itself, and anything it refuses lands on the tile. */
   let loaded = $state(false)
   let receivers = $state<{ id: string; label: string; offsite: boolean }[]>([])
   let missing = $state<string[]>([])
   /** Whether the app being removed is itself a backup engine — the Kopia app on a stock
    *  box. Its engine directory, repository password included, lives in its app folder
-   *  and leaves with it, so this is the one uninstall that takes backups down with it. */
-  let isEngine = $state(false)
+   *  and leaves with it, so this is the one uninstall that takes backups down with it,
+   *  and the one the dialog gates. Read from the app list the dialog already holds, not
+   *  from the status call, so the gate is there from the first frame. */
+  const isEngine = $derived(!!$apps.find((a) => a.id === target.id)?.backup_engine)
   let engineAck = $state(false)
   fetchBackupStatus()
     .then((s) => {
-      isEngine = (s.engines ?? []).some((e) => e.id === target.id)
       receivers = (s.engines ?? [])
         .filter((e) => e.enabled)
         .map((e) => ({ id: e.id, label: engineLabel(e.id, e.name, (k) => $t(k)), offsite: e.offsite }))
@@ -62,26 +61,15 @@
   const canZip = $derived(receivers.some((e) => !e.offsite))
 
   function close() {
-    if (!busy) uninstallTarget.set(null)
+    uninstallTarget.set(null)
   }
 
-  // The uninstall itself is NOT awaited here: the request only has to be
-  // accepted, and from then on the app's tile carries the progress (red bars for
-  // backing up, then removing) and any failure. So the dialog closes right away
-  // instead of holding the dashboard hostage through a multi-minute upload. `busy`
-  // covers just that hand-off, which is where an up-front refusal (an app that declares
-  // it cannot be uninstalled)
-  // surfaces.
-  async function confirm() {
-    busy = true
-    error = ''
-    try {
-      await uninstallApp(target.id, canZip && zip)
-      uninstallTarget.set(null)
-    } catch (e) {
-      error = String(e)
-      busy = false
-    }
+  // Click and gone: the dialog waits on nothing. The tile takes over at once — its red
+  // bar (backing up, then removing) and, if it comes to that, the failure or the
+  // server's refusal — so there is nothing left for the dialog to show.
+  function confirm() {
+    uninstallApp(target.id, canZip && zip)
+    close()
   }
 </script>
 
@@ -118,14 +106,14 @@
     {#if isEngine}
       <p class="note warn">{$t('uninstall_engine_warn')}</p>
       <label class="check">
-        <input type="checkbox" bind:checked={engineAck} disabled={busy} />
+        <input type="checkbox" bind:checked={engineAck} />
         <span>{$t('uninstall_engine_confirm')}</span>
       </label>
     {/if}
 
     {#if canZip}
       <label class="check">
-        <input type="checkbox" bind:checked={zip} disabled={busy} />
+        <input type="checkbox" bind:checked={zip} />
         <span>Compress the archive to a <code>.zip</code></span>
       </label>
       <p class="note">
@@ -154,12 +142,10 @@
       </p>
     {/if}
 
-    {#if error}<p class="error">{error}</p>{/if}
-
     <div class="actions">
-      <button class="ghost" onclick={close} disabled={busy}>{$t('cancel')}</button>
-      <button class="danger" onclick={confirm} disabled={busy || (isEngine && !engineAck)}>
-        {busy ? '…' : $t('uninstall')}
+      <button class="ghost" onclick={close}>{$t('cancel')}</button>
+      <button class="danger" onclick={confirm} disabled={isEngine && !engineAck}>
+        {$t('uninstall')}
       </button>
     </div>
   </div>
@@ -209,11 +195,6 @@
     background: hsla(208, 16%, 94%, 1);
     padding: 0 0.25rem;
     border-radius: 4px;
-  }
-  .error {
-    color: var(--red);
-    font-size: 0.8rem;
-    margin: 0.6rem 0 0;
   }
   .actions {
     display: flex;

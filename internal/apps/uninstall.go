@@ -112,10 +112,10 @@ type UninstallOpts struct {
 // Idempotent: a second call while the same app is being uninstalled is a no-op.
 func (r *Registry) StartUninstall(id string, opts UninstallOpts) error {
 	if !r.Uninstallable(id) {
-		return ErrNotUninstallable
+		return r.refuseUninstall(id, ErrNotUninstallable)
 	}
 	if _, ok := r.ownsBackupsDir(id); ok {
-		return ErrHoldsBackups
+		return r.refuseUninstall(id, ErrHoldsBackups)
 	}
 
 	r.mu.Lock()
@@ -175,6 +175,21 @@ func (r *Registry) StartUninstall(id string, opts UninstallOpts) error {
 		r.changed()
 	}()
 	return nil
+}
+
+// refuseUninstall records an up-front refusal on the app's tile, as a failed
+// uninstall, and returns it. The dialog closes on click without waiting for the
+// request, so the tile is where the user reads why nothing happened; dismissing it
+// clears the marker like any other failure. A tracked uninstall that is not an
+// error is left alone: a refusal must never mask one in flight.
+func (r *Registry) refuseUninstall(id string, err error) error {
+	r.mu.Lock()
+	if st := r.uninstalls[id]; st == nil || st.Phase == PhaseError {
+		r.uninstalls[id] = &UninstallState{ID: id, Phase: PhaseError, Error: err.Error(), Message: err.Error()}
+	}
+	r.mu.Unlock()
+	r.changed()
+	return err
 }
 
 // Uninstalls returns a snapshot of every tracked uninstall (in-flight or errored).

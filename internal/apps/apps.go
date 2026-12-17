@@ -141,6 +141,12 @@ type App struct {
 	Archive         float64 `json:"archive,omitempty"`
 	Remove          float64 `json:"remove,omitempty"`
 	UninstallError  string  `json:"uninstall_error,omitempty"`
+	// BackupEngine says this app is one of the box's backup engines (the Kopia app on
+	// a stock box): uninstalling it takes the engine's repository and password with
+	// it. Overlaid by the server from the engine set, so the uninstall dialog can ask
+	// for its extra confirmation without waiting on /api/backup/status. Never set by
+	// List() itself.
+	BackupEngine bool `json:"backup_engine,omitempty"`
 	// Backup/restore progress, overlaid the same way again (see BackupState). The
 	// tile renders one bar in its own colour, stepping through Copy (the live
 	// pass), Sync (the stopped pass) and Compress, while BackingUp is true. Also
