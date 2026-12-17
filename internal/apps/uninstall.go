@@ -192,6 +192,32 @@ func (r *Registry) refuseUninstall(id string, err error) error {
 	return err
 }
 
+// What an uninstall started now would do with the app's data, as UninstallOutcome
+// reports it.
+const (
+	OutcomeBackup  = "backup"  // backed up to every enabled engine, then removed
+	OutcomeDelete  = "delete"  // no engine enabled: removed and its data deleted
+	OutcomeRefused = "refused" // an enabled engine is not installed: refused, app kept
+)
+
+// UninstallOutcome answers, from memory and without touching an engine, what
+// uninstallApp would do with an app's data if it ran now. It asks enginesFor and
+// Missing exactly as uninstallApp does, so the dialog's sentence and the uninstall
+// cannot disagree. Another failure of enginesFor is reported as a backup: the
+// uninstall will try one, and fail on the tile if it cannot.
+func (r *Registry) UninstallOutcome() string {
+	_, err := r.enginesFor("")
+	switch {
+	case errors.Is(err, ErrNoBackupEngine):
+		return OutcomeDelete
+	case err != nil:
+		return OutcomeRefused // nothing enabled is installed (enginesFor's other refusal)
+	case r.Engines != nil && len(r.Engines.Missing()) > 0:
+		return OutcomeRefused
+	}
+	return OutcomeBackup
+}
+
 // Uninstalls returns a snapshot of every tracked uninstall (in-flight or errored).
 func (r *Registry) Uninstalls() []UninstallState {
 	r.mu.Lock()

@@ -54,6 +54,8 @@
   "extensions": "Erweiterungen",
   "uninstall_extensions_stay": "Diese Apps erweitern sie und bleiben installiert:",
   "uninstall_body": "{name} wird gesichert und dann entfernt. Installieren Sie sie aus dem App Store neu, um sie mit ihren Daten zurückzubekommen.",
+  "uninstall_body_delete": "Für Deinstallationen ist keine Sicherung eingerichtet: {name} und alle ihre Daten werden gelöscht. Legen Sie unter Einstellungen → Sicherungen ein Ziel fest, um eine Kopie zu behalten.",
+  "uninstall_body_refused": "Das für Deinstallationen festgelegte Sicherungsziel ist nicht installiert: Die Deinstallation wird abgelehnt und {name} bleibt erhalten. Beheben Sie das unter Einstellungen → Sicherungen.",
   "extends": "Erweitert",
   "parent_not_installed": "{app} ist nicht installiert",
   "category": "Kategorie",

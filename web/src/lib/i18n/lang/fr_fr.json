@@ -60,6 +60,8 @@
   "extensions": "Extensions",
   "uninstall_extensions_stay": "Ces applications l'étendent et resteront installées :",
   "uninstall_body": "{name} est sauvegardée, puis supprimée. Réinstallez-la depuis l'App Store pour la retrouver avec ses données.",
+  "uninstall_body_delete": "Aucune sauvegarde n'est prévue pour les désinstallations : {name} et toutes ses données seront supprimées. Choisissez une destination dans Paramètres → Sauvegardes pour en garder une copie.",
+  "uninstall_body_refused": "La destination de sauvegarde prévue pour les désinstallations n'est pas installée : la désinstallation sera refusée et {name} conservée. Corrigez-le dans Paramètres → Sauvegardes.",
   "extends": "Étend",
   "parent_not_installed": "{app} n'est pas installé",
   "category": "Catégorie",

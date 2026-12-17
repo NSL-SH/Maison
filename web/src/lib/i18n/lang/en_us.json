@@ -111,6 +111,8 @@
   "extensions": "Extensions",
   "uninstall_extensions_stay": "These apps extend it and will stay installed:",
   "uninstall_body": "{name} is backed up, then removed. Reinstall it from the App Store to get it back with its data.",
+  "uninstall_body_delete": "No backup is set up for uninstalls: {name} and all its data will be deleted. Set a destination in Settings → Backups to keep a copy.",
+  "uninstall_body_refused": "The backup destination set for uninstalls is not installed: the uninstall will be refused and {name} kept. Fix it in Settings → Backups.",
   "extends": "Extends",
   "parent_not_installed": "{app} is not installed",
   "category": "Category",

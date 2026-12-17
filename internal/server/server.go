@@ -928,6 +928,10 @@ func (s *Server) listApps(ctx context.Context) []apps.App {
 	if s.installer != nil {
 		list = overlayUpdates(list, s.installer.Updates())
 	}
+	outcome := s.apps.UninstallOutcome()
+	for i := range list {
+		list[i].UninstallOutcome = outcome
+	}
 	return list
 }
 

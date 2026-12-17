@@ -116,6 +116,10 @@ func (s *Server) rescanEngines() {
 		s.backupSched.Reload()
 	}
 	go s.warmBackups() // a new engine: its listing and status, before anyone asks
+	// The app list carries each app's uninstall outcome and engine flag, both read
+	// from this set: re-send it now, not at the next unrelated change. In a goroutine
+	// because engineMu is still held here.
+	go s.broadcastApps()
 }
 
 // errEngineNotFound is an approval for an engine the box does not have.

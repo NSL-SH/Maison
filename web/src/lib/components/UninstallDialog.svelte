@@ -25,6 +25,16 @@
   const isEngine = $derived(!!$apps.find((a) => a.id === target.id)?.backup_engine)
   let engineAck = $state(false)
 
+  /** What this uninstall would do with the data, from the live app list — the server
+   *  works it out from the backup settings and re-sends the list when they change, so
+   *  the sentence is right on the first frame with nothing to load. Deleting the data
+   *  and being refused are said in red; an older server that sends nothing reads as the
+   *  ordinary backed-up case. */
+  const outcome = $derived($apps.find((a) => a.id === target.id)?.uninstall_outcome ?? 'backup')
+  const bodyKey = $derived(
+    outcome === 'delete' ? 'uninstall_body_delete' : outcome === 'refused' ? 'uninstall_body_refused' : 'uninstall_body',
+  )
+
   function close() {
     uninstallTarget.set(null)
   }
@@ -38,7 +48,7 @@
 <div class="backdrop sheet-backdrop" onclick={close} role="presentation">
   <div class="dialog sheet" onclick={(e) => e.stopPropagation()} role="presentation">
     <h2>{$t('uninstall')} {target.name}?</h2>
-    <p class="body">{$t('uninstall_body', { name: target.name })}</p>
+    <p class="body" class:danger-text={outcome !== 'backup'}>{$t(bodyKey, { name: target.name })}</p>
 
     {#if isEngine}
       <p class="note warn">{$t('uninstall_engine_warn')}</p>
@@ -88,6 +98,10 @@
     margin: 0 0 0.9rem;
     color: var(--text-subtle);
     font-size: 0.9rem;
+  }
+  .body.danger-text {
+    color: var(--red);
+    font-weight: 500;
   }
   .check {
     display: flex;

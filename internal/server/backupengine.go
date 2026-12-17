@@ -532,6 +532,9 @@ func (s *Server) handlePutBackupConfig(w http.ResponseWriter, r *http.Request) {
 	if s.backupSched != nil {
 		s.backupSched.Reload()
 	}
+	// Every app's uninstall outcome is read from these settings, and the uninstall
+	// dialog shows it from the live list without asking: re-send the list.
+	s.broadcastApps()
 	writeJSON(w, http.StatusOK, s.backupConf.Get())
 }
 

@@ -54,6 +54,8 @@
   "extensions": "扩展",
   "uninstall_extensions_stay": "以下应用是它的扩展，将保留安装：",
   "uninstall_body": "{name} 会先备份，然后移除。从应用商店重新安装即可连同数据一起恢复。",
+  "uninstall_body_delete": "未为卸载设置备份：{name} 及其所有数据将被删除。请在 设置 → 备份 中选择一个目标以保留副本。",
+  "uninstall_body_refused": "为卸载设置的备份目标未安装：卸载将被拒绝，{name} 会保留。请在 设置 → 备份 中修正。",
   "extends": "扩展自",
   "parent_not_installed": "{app} 未安装",
   "category": "分类",

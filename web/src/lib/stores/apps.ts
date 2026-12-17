@@ -111,6 +111,11 @@ export interface App {
    *  uninstalling it takes the engine's repository and password with it, so the
    *  uninstall dialog asks for an extra confirmation. Overlaid by the server. */
   backup_engine?: boolean
+  /** What uninstalling this app now would do with its data: backed up then removed,
+   *  deleted (no backup destination enabled), or refused (a destination is set but not
+   *  installed). Overlaid by the server and kept current over the live list, so the
+   *  uninstall dialog reads it without a request. */
+  uninstall_outcome?: 'backup' | 'delete' | 'refused'
   /** True while a backup or restore is in flight: the tile shows the same one
    *  bar again, in its own colour. */
   backing_up?: boolean

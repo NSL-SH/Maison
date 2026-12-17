@@ -147,6 +147,13 @@ type App struct {
 	// for its extra confirmation without waiting on /api/backup/status. Never set by
 	// List() itself.
 	BackupEngine bool `json:"backup_engine,omitempty"`
+	// UninstallOutcome is what uninstalling this app now would do with its data:
+	// "backup" (backed up, then removed), "delete" (no backup destination enabled: the
+	// data is deleted) or "refused" (a destination is set but not installed). The same
+	// for every app; carried on each so the uninstall dialog has it on its first frame
+	// without asking. Overlaid by the server (Registry.UninstallOutcome), and the live
+	// list is re-sent whenever the backup settings or the engine set change.
+	UninstallOutcome string `json:"uninstall_outcome,omitempty"`
 	// Backup/restore progress, overlaid the same way again (see BackupState). The
 	// tile renders one bar in its own colour, stepping through Copy (the live
 	// pass), Sync (the stopped pass) and Compress, while BackingUp is true. Also
