@@ -780,8 +780,8 @@ Two cases skip the backup and **delete** the app folder after removing the conta
 
 - **No engine is enabled** (`ErrNoBackupEngine` from `enginesFor`).
   That is the user switching backups off, and refusing would hold every app on
-  the box hostage to a setting they chose. The uninstall dialog says the data will be
-  deleted before it is confirmed.
+  the box hostage to a setting they chose. The uninstall dialog does not repeat it: it
+  is one fixed sentence that asks the server nothing, and the setting is the owner's.
 - **The user asks for it**: `DELETE /api/apps/<id>?backup=false`, offered only as
   *Uninstall without backup* at the bottom of the app's Settings → Backups tab, behind a
   second confirmation. It is the way past a failing backup when the data is not worth

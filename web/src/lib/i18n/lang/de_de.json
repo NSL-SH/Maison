@@ -53,6 +53,7 @@
   "unmanaged": "nicht verwaltet",
   "extensions": "Erweiterungen",
   "uninstall_extensions_stay": "Diese Apps erweitern sie und bleiben installiert:",
+  "uninstall_body": "{name} wird gesichert und dann entfernt. Installieren Sie sie aus dem App Store neu, um sie mit ihren Daten zurückzubekommen.",
   "extends": "Erweitert",
   "parent_not_installed": "{app} ist nicht installiert",
   "category": "Kategorie",

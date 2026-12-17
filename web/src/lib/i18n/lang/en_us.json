@@ -110,6 +110,7 @@
   "unmanaged": "unmanaged",
   "extensions": "Extensions",
   "uninstall_extensions_stay": "These apps extend it and will stay installed:",
+  "uninstall_body": "{name} is backed up, then removed. Reinstall it from the App Store to get it back with its data.",
   "extends": "Extends",
   "parent_not_installed": "{app} is not installed",
   "category": "Category",

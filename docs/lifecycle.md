@@ -405,8 +405,8 @@ page said it did.
 
 On the local engine the backup is still a single rename of the app folder into
 `maison/.backups/<app>/<stamp>`, so an uninstall stays instant and free whatever the app's
-size (`SnapshotOpts.Consume`). `zip` is a local-engine option only, and the dialog
-hides it against a remote engine, where a zip would defeat deduplication.
+size (`SnapshotOpts.Consume`). `zip` is a local-engine API option only (a zip would defeat a remote engine's
+deduplication); the dashboard's dialog does not offer it.
 
 ### Detached, like an install
 

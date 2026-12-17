@@ -312,9 +312,10 @@ a snapshot in the repository; nothing is left on this disk
   uninstall instant at any size.
 - On a **remote** engine the folder is uploaded and then deleted, so an uninstalled
   app's data survives losing this disk. Nothing is left in the local archive tree.
-- **Zip is an option, and a local-engine one.** When enabled, the folder is compressed
-  to `<stamp>.zip` instead of a plain move. Default is a plain move (fast, no copy). A
-  remote engine ignores it — a zip defeats deduplication — and the dialog hides it.
+- **Zip is an API option, and a local-engine one** (`DELETE /api/apps/<id>?zip=true`):
+  the folder is compressed to `<stamp>.zip` instead of a plain move. Default is a plain
+  move (fast, no copy). A remote engine ignores it — a zip defeats deduplication. The
+  dashboard does not offer it: its uninstall dialog is one fixed sentence.
 - **It runs detached, with progress on the tile.** Confirming the dialog only
   *starts* the uninstall; the dialog closes immediately and the tile carries the
   same progress bar an install shows, in red (see `lifecycle.md`). An upload, or a

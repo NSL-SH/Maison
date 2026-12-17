@@ -53,6 +53,7 @@
   "unmanaged": "未托管",
   "extensions": "扩展",
   "uninstall_extensions_stay": "以下应用是它的扩展，将保留安装：",
+  "uninstall_body": "{name} 会先备份，然后移除。从应用商店重新安装即可连同数据一起恢复。",
   "extends": "扩展自",
   "parent_not_installed": "{app} 未安装",
   "category": "分类",

@@ -59,6 +59,7 @@
   "unmanaged": "non géré",
   "extensions": "Extensions",
   "uninstall_extensions_stay": "Ces applications l'étendent et resteront installées :",
+  "uninstall_body": "{name} est sauvegardée, puis supprimée. Réinstallez-la depuis l'App Store pour la retrouver avec ses données.",
   "extends": "Étend",
   "parent_not_installed": "{app} n'est pas installé",
   "category": "Catégorie",
