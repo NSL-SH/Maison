@@ -194,8 +194,11 @@ func TestStartUninstallRefusesAnAppThatDeclaresIt(t *testing.T) {
 	if err := r.StartUninstall("maison", UninstallOpts{}); err != ErrNotUninstallable {
 		t.Fatalf("StartUninstall = %v; want ErrNotUninstallable", err)
 	}
-	if len(r.Uninstalls()) != 0 {
-		t.Errorf("a refused uninstall was tracked: %+v", r.Uninstalls())
+	// The refusal is recorded on the tile as a failed uninstall (refuseUninstall): the
+	// dialog closes without waiting, so the tile is where the user reads why.
+	got := r.Uninstalls()
+	if len(got) != 1 || got[0].ID != "maison" || got[0].Phase != PhaseError || got[0].Error != ErrNotUninstallable.Error() {
+		t.Errorf("want the refusal on the tile as an error, got %+v", got)
 	}
 	if _, err := os.Stat(dir); err != nil {
 		t.Errorf("the refused app's folder was touched: %v", err)

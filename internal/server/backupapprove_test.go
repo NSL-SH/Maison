@@ -17,6 +17,7 @@ import (
 	"github.com/yundera/maison/internal/backupconfig"
 	"github.com/yundera/maison/internal/config"
 	"github.com/yundera/maison/internal/incident"
+	"github.com/yundera/maison/internal/live"
 )
 
 func declareEngine(t *testing.T, cfg config.Config, id, image string) {
@@ -41,6 +42,9 @@ func approvalServer(t *testing.T, cfg config.Config) *Server {
 		backupConf:  store,
 		backupSched: backup.NewScheduler(cfg, nil, set, store),
 		incidents:   incident.New(filepath.Join(cfg.StateDir(), "incidents.json")),
+		// A rescan that changes the engine set re-sends the app list (rescanEngines),
+		// as every running Maison has a hub to send it through.
+		hub: live.NewHub(nil),
 	}
 }
 
