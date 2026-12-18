@@ -79,8 +79,7 @@ func syncApp(t *testing.T, cfg config.Config, id, dir string) (string, map[strin
 }
 
 // The case aliases exist for: a custom name on the dot domain is generated output,
-// so it survives every up — where a hand-written group on that domain was swept as
-// a stale route on the very next one.
+// so it survives every up, and follows the routing setting when its domains change.
 func TestAliasOnTheDotDomainSurvivesEveryUp(t *testing.T) {
 	cfg, reports, _ := metastarBox(t)
 	dir := installApp(t, cfg, "metawatch", clonedWatch, watchAliasOverride)
@@ -147,8 +146,6 @@ func removeAliases(t *testing.T, override string) string {
 	return strings.Join(out, "\n")
 }
 
-// A hand-written group on the dot domain is still swept: the sweep is what keeps
-// that namespace Maison's, and aliases are the way to put a name there.
 // metastar's real setting lists the dot domain FIRST, while the listing labels
 // itself in the gateway form. The route must still be found, and the alias
 // published — before this, every alias on the box was refused with "the app has
@@ -216,7 +213,12 @@ x-compose-app:
 	}
 }
 
-func TestHandWrittenDotLabelIsStillSwept(t *testing.T) {
+// A label group the operator wrote into the override is theirs, on a further domain
+// too: Maison removes only what its manifest lists. (It used to sweep any group on a
+// further domain, which also took the routes a template renders into a platform
+// stack's override — the auth stack, wisera 2026-12-17.) An alias is still the way to
+// add a name that Maison checks for clashes.
+func TestHandWrittenDotLabelIsKept(t *testing.T) {
 	cfg, _, _ := metastarBox(t)
 	dir := installApp(t, cfg, "metawatch", clonedWatch, `services:
   metawatch-app:
@@ -225,8 +227,11 @@ func TestHandWrittenDotLabelIsStillSwept(t *testing.T) {
       caddy_10.reverse_proxy: "{{upstreams 3000}}"
 `)
 	got, _ := syncApp(t, cfg, "metawatch", dir)
-	if strings.Contains(got, "watch.${APP_DOMAIN}") && strings.Contains(got, "caddy_10") {
-		t.Errorf("hand-written dot label survived:\n%s", got)
+	if !strings.Contains(got, "caddy_10: watch.${APP_DOMAIN}") {
+		t.Errorf("hand-written dot label was removed:\n%s", got)
+	}
+	if strings.Contains(got, "caddy_10, ") || strings.Contains(got, "[caddy_10") {
+		t.Errorf("hand-written label was recorded as Maison's:\n%s", got)
 	}
 }
 

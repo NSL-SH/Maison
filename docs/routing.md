@@ -232,10 +232,10 @@ x-compose-app:
 
 An alias is **generated output**: rendered like the route it answers for (the
 domain's labels, TLS included), recorded in the manifest, and removed when the alias
-is. That is the point. A hand-written label group on a further domain is swept as a
-stale route on the next up (see the exception below), which on a box whose domain
-list includes `{name}.${APP_DOMAIN}` means every subdomain of the box. An alias is
-how a name gets there and stays.
+is. That is the point. A hand-written label group is left alone (Maison removes only
+what its manifest lists) but nothing checks it: it can take a name another app or
+the dashboard already holds. An alias is how a name gets there with that check, and
+follows the routing setting when its domains change.
 
 For a listing that routes itself (clone mode) the alias is the listing's group
 cloned once more under the alias's host. The group is read on whichever domain its
@@ -273,11 +273,14 @@ untouched: it is patched through its YAML node tree, so comments and key order
 survive. When nothing is left, the manifest goes, and the file with it if it held
 nothing else.
 
-> One deliberate exception: a label group in the override whose host sits on one of
-> the further domains is treated as Maison's even if the manifest does not list it —
-> that is how generation recovers if the manifest is edited away through the YAML
-> view. It is also why a name of your own on one of those domains is an
-> [alias](#aliases), not a label group.
+> There is no exception: a label group the manifest does not list is never removed,
+> whatever domain its host is on. A platform stack's override is rendered whole by
+> the template that deploys it — the auth stack's, one group per routing domain —
+> and an earlier sweep of "unlisted groups on the further domains" stripped it
+> whenever Maison started the stack (wisera, 2026-12-17: Dex lost its issuer).
+> If the manifest is edited away through the YAML view, the groups it listed stay
+> as the operator's; a generated route is never written onto a host that is already
+> routed, so nothing is published twice.
 
 ## When it runs
 

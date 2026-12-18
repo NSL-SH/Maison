@@ -125,7 +125,7 @@ func Sync(base, override []byte, p Plan, resolve Resolver) ([]byte, error) {
 		return nil, fmt.Errorf("docker-compose.override.yml: %w", err)
 	}
 
-	dropped := dropGenerated(overRoot, p, resolve)
+	dropped := dropGenerated(overRoot)
 	manifest := map[string][]string{}
 	switch p.Renderer {
 	case routing.Labels:
@@ -543,12 +543,16 @@ func networkName(baseRoot, overRoot *yaml.Node, key string, resolve Resolver) st
 
 // --- the manifest ---
 
-// dropGenerated removes the previous run's output: what the manifest names, plus —
-// belt and braces, in case the manifest was edited away through the raw YAML view —
-// any label group in the override whose host sits on one of the further domains.
+// dropGenerated removes the previous run's output: exactly what the manifest names,
+// nothing else. A label group the manifest does not list is not Maison's, even when
+// its host is on one of the setting's domains: a platform stack's override is
+// rendered whole by the template that deploys it, one group per routing domain, and
+// sweeping those as stale routes broke the auth stack (wisera, 2026-12-17). A group
+// of Maison's own whose manifest entry was edited away becomes the operator's; the
+// generators skip a host that is already routed, so it is never published twice.
 // It reports whether it removed anything, so a run with nothing to do can leave the
 // file alone entirely.
-func dropGenerated(overRoot *yaml.Node, p Plan, resolve Resolver) bool {
+func dropGenerated(overRoot *yaml.Node) bool {
 	dropped := false
 	if prev := readManifest(overRoot); len(prev) > 0 {
 		dropped = true
@@ -579,42 +583,7 @@ func dropGenerated(overRoot *yaml.Node, p Plan, resolve Resolver) bool {
 		}
 		yamlnode.Delete(yamlnode.Get(overRoot, "x-compose-app"), ManifestKey)
 	}
-
-	if p.Dialect == nil || len(p.Domains) < 2 {
-		return dropped
-	}
-	svcs := yamlnode.Get(overRoot, "services")
-	for _, name := range yamlnode.Keys(svcs) {
-		labels := labelsNode(overRoot, name)
-		for _, g := range dialect.Groups(p.Dialect, labelPairs(labels)) {
-			if !onFurtherDomain(g.Host, p.Domains[1:], resolve) {
-				continue
-			}
-			dropped = true
-			delLabel(labels, g.Key)
-			for _, s := range g.Subs {
-				delLabel(labels, g.Key+"."+s.Key)
-			}
-		}
-	}
 	return dropped
-}
-
-// onFurtherDomain reports whether host sits on one of doms, on the resolved host so
-// that a route written with a different spelling of the same variable is still
-// recognised — otherwise a generated route from an older run would never be
-// cleaned up, which is the mirror image of the duplicate Resolver exists to prevent.
-func onFurtherDomain(host string, doms []domains.Domain, resolve Resolver) bool {
-	host = resolve(host)
-	for _, d := range doms {
-		// The resolved suffix is checked too: a suffix that resolves to nothing
-		// would otherwise match every host and take the whole override with it.
-		suf := resolve(d.Suffix())
-		if strings.Trim(suf, "-.") != "" && strings.HasSuffix(host, suf) {
-			return true
-		}
-	}
-	return false
 }
 
 func readManifest(overRoot *yaml.Node) map[string][]string {

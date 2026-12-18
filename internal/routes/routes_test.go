@@ -318,19 +318,26 @@ func TestSyncStillGeneratesForAnUnroutedDomain(t *testing.T) {
 	}
 }
 
-// A previously generated route written with the other spelling must still be
-// recognised as sitting on a configured domain, or removing the domain would
-// leave it behind forever.
-func TestDropRecognisesAGeneratedRouteUnderAnotherSpelling(t *testing.T) {
-	stale := `services:
+// A group on a configured domain that the manifest does not list is not Maison's to
+// remove — a template-rendered override, or a generated group whose manifest entry
+// was edited away — but it is not published a second time either: the host counts as
+// routed, under whichever spelling of its variables.
+func TestSyncKeepsAnUnlistedRouteAndDoesNotDuplicateIt(t *testing.T) {
+	unlisted := `services:
   outline:
     labels:
       caddy_9: outline-${PUBLIC_IP_DASH}.nip.io
       caddy_9.reverse_proxy: "{{upstreams 80}}"
 `
-	got := syncWith(t, outlineBase, stale, yundera, resolveWith(deployVars))
+	got := syncWith(t, outlineBase, unlisted, yundera, resolveWith(deployVars))
 
-	if strings.Contains(got, "caddy_9") {
-		t.Errorf("stale route on a configured domain survived:\n%s", got)
+	if !strings.Contains(got, "caddy_9: outline-${PUBLIC_IP_DASH}.nip.io") {
+		t.Errorf("a route the manifest does not list was removed:\n%s", got)
+	}
+	if strings.Contains(got, "outline-${APP_PUBLIC_IP_DASH}.nip.io") {
+		t.Errorf("the host was published a second time:\n%s", got)
+	}
+	if !strings.Contains(got, "outline-${APP_PUBLIC_IP_DASH}.sslip.io") {
+		t.Errorf("the unrouted domain still wants its route:\n%s", got)
 	}
 }

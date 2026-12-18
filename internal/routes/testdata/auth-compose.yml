@@ -1,0 +1,475 @@
+# =============================================================================
+# AUTH STACK — the box's identity layer: Dex (the OIDC broker every app logs in
+# through), Authelia (the local account behind Dex's "Local Account" connector)
+# and auth-registrar (per-app OIDC client self-registration).
+#
+# Deployed to ${DATA_ROOT}/AppData/auth by scripts/self-check/ensure-auth-stack.sh,
+# which renders nothing itself: ensure-authelia.sh and ensure-dex.sh have already
+# written every config file these services read, and deploy-stack.sh generates the
+# .env beside the deployed copy from the mesh .env and auth/.stack.env (the keys
+# this file interpolates only). DO NOT edit the deployed copy —
+# it is overwritten on every self-check.
+#
+# SPLIT OUT OF THE MESH STACK. Container names, hostnames, labels and env are
+# exactly what they were in the mesh compose file, and every other container
+# still reaches these by name on `pcs`. The first `up` of this project evicts the
+# mesh-project containers holding the same names (evict_name_squatters) and
+# recreates them here.
+#
+# THE STATE IS IN THIS STACK'S FOLDER: Authelia's in ${DATA_ROOT}/AppData/auth/authelia
+# and Dex's in ${DATA_ROOT}/AppData/auth/dex (its rendered login theme inside it,
+# under frontend/). Until 2026-10-01 both sat in the mesh root (auth/, dex/,
+# dex-frontend/); adopt_auth_state (scripts/library/common.sh) renames them across
+# on a box that still has them there, before this file is brought up.
+#
+# Needs the mesh stack for three things, all by name, none by depends_on (which
+# cannot cross projects): mesh-router-caddy routes auth-${DOMAIN} and
+# local-auth.${DOMAIN} for the browser, smtp relays Authelia's password-reset mail,
+# and the `pcs` network — external here as in every stack — is created before
+# either stack comes up (ensure_pcs_network). Nothing in the mesh is on the path
+# between Dex and Authelia: see authelia-internal.
+#
+# AUTH-CONSOLE (NSL-SH/auth-console) is this stack's web UI and the tile's target:
+# the local accounts (Authelia users) and who can reach the host over SSH. An
+# AppShield gate named `auth-console` plus its backend `auth-console-app`, public
+# at auth-console-${DOMAIN}. NOT `auth-${DOMAIN}`: Dex owns that host, and the
+# registrar derives a gate's client_id — and so its callback hosts — from the
+# container name. The console is optional to login: if it is down, Dex, Authelia
+# and the registrar keep serving every other app.
+# =============================================================================
+name: auth
+
+# BOUNDED CONTAINER LOGS. Docker's default json-file driver never rotates, and
+# no daemon.json is assumed on the host: mesh-router-caddy alone reached 2.3 GB
+# in twelve days on a test box. 3 x 10 MB per container; a change here recreates
+# the containers on the next `up`.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  dex:
+    # v2.46.0, PINNED BY DIGEST (the multi-arch index: amd64, arm64, arm/v7,
+    # ppc64le, s390x).
+    #
+    # The first release carrying the logout features this stack depends on:
+    # RP-Initiated Logout (PR #4674) and Back-Channel Logout with a `sid` claim
+    # (PR #4945). v2.45.1 predates both and advertises no logout of any kind —
+    # which is why "log out" could not log anybody out. Until this release the
+    # stack ran a 2026-08-06 `master` build (ab64ed7), which v2.46.0 contains.
+    #
+    # By DIGEST and not the tag alone, so that a re-pushed tag cannot silently
+    # reach every box on the next ensure-stack-pulled.sh.
+    image: ghcr.io/dexidp/dex:v2.46.0@sha256:933fcd3f523338c847b88ef84a7145fb2fcb7b9917f08418612afeaaa2001777
+    container_name: dex
+    hostname: dex
+    cpu_shares: 80
+    restart: unless-stopped
+    logging: *logging
+    command: ["dex", "serve", "/data/config.yaml"]
+    environment:
+      # Gates the whole `sessions:` block in dex.config.yaml.tmpl. Dex REFUSES TO
+      # START with a sessions config and this unset ("sessions config requires
+      # sessions to be enabled"), so the two must move together.
+      #
+      # Turning it on gives Dex a real `dex_session` browser cookie, which is
+      # what makes it an OP you can log out of.
+      DEX_SESSIONS_ENABLED: "true"
+    # NO extra_hosts, NO mesh CA. The Local Account connector's back-channel
+    # (discovery, code exchange, keys, userinfo) goes to local-auth.${DOMAIN},
+    # which on authelia-internal is Authelia itself; the connector trusts
+    # Authelia's own certificate, inlined by ensure-authelia.sh. Until 2026-10-28
+    # the name was pinned to host-gateway and terminated on mesh-router-caddy with
+    # the mesh certificate, so login depended on what that certificate happened
+    # to cover: backend 2.0.43 dropped *.<zone> from it and Local Account broke on
+    # every box at its next renewal.
+    volumes:
+      # config.yaml (rendered) + dex.db (sqlite). This is CACHE, not precious
+      # data — see the recovery note in scripts/self-check/ensure-dex.sh.
+      - ${DATA_ROOT:-/DATA}/AppData/auth/dex:/data
+      # Custom login frontend, overlaid onto the stock image. ensure-dex.sh (via
+      # tools/provision-dex-frontend.sh) renders these from the template's
+      # dex-theme/ before the stack comes up. Docker materialises a MISSING
+      # bind-mount source as a DIRECTORY, and a directory where login.html
+      # belongs breaks `dex` permanently — which is why that tool also runs from
+      # ensure-auth-stack.sh.
+      #
+      # The frontend lives INSIDE the dex data dir (dex/frontend), not beside it:
+      # same owner and lifecycle, and Dex ignores it under /data.
+      - ${DATA_ROOT:-/DATA}/AppData/auth/dex/frontend/templates/login.html:/srv/dex/web/templates/login.html:ro
+      - ${DATA_ROOT:-/DATA}/AppData/auth/dex/frontend/templates/header.html:/srv/dex/web/templates/header.html:ro
+      - ${DATA_ROOT:-/DATA}/AppData/auth/dex/frontend/themes/mesh:/srv/dex/web/themes/mesh:ro
+    expose:
+      - "5556"   # OIDC web endpoints (Caddy terminates TLS), bound on pcs
+      - "5557"   # gRPC client-mgmt API — UNAUTHENTICATED, bound to dex-internal only
+    networks:
+      pcs: null
+      # gRPC (5557) is bound to `dex-grpc` in config.yaml, so it is reachable
+      # ONLY by containers on dex-internal (just auth-registrar).
+      #
+      # THE ALIAS IS THE WHOLE MECHANISM, and it must stay network-scoped. Dex is
+      # multi-homed, so binding to its own container name is ambiguous — Docker's
+      # embedded DNS answers from the *querying* container's perspective and can
+      # hand back the `pcs`-side address, which would publish an unauthenticated
+      # client-minting API to every app on the box. An alias declared here and
+      # nowhere else exists in exactly one network's DNS scope, so it has exactly
+      # one A record and `net.Listen` can only bind to the dex-internal interface.
+      #
+      # This replaced a pinned ipv4_address (172.31.7.2 on a /29). That address
+      # was also the first one Docker's IPAM hands out dynamically, so any cycle
+      # where auth-registrar attached while Dex was between restarts stole it and
+      # wedged Dex forever on "Address already in use". There is no pinned address
+      # left to collide over; do not reintroduce one.
+      dex-internal:
+        aliases:
+          - dex-grpc
+      # Where local-auth.${DOMAIN} resolves to Authelia. See the network.
+      authelia-internal: null
+    # No depends_on: authelia is in this stack but Dex must not block on it, and
+    # Dex retries a connector's back-channel on use, so cold-boot ordering
+    # resolves itself.
+
+  # =============================================================================
+  # AUTHELIA - local-account IdP, federated by Dex as the "Local Account" connector
+  # Owns the credential that used to live in CasaOS. Exactly ONE OIDC client (Dex);
+  # per-app clients stay on Dex's gRPC path via auth-registrar. Serves its own
+  # login UI at local-auth.${DOMAIN}, which carries the built-in "Reset password?"
+  # link and drives the email reset through the smtp relay in the mesh stack.
+  # Config + secrets + users_database.yml are provisioned by
+  # scripts/self-check/ensure-authelia.sh into ${DATA_ROOT}/AppData/auth/authelia/.
+  # =============================================================================
+  authelia:
+    # NEVER LOWER THIS PIN. Authelia migrates db.sqlite forward on every start and
+    # an older binary cannot open the result — it exits with a misleading "the
+    # configured encryption key does not appear to be valid for this database".
+    # The floating 4.39 tag took boxes to 4.39.21/.22 (schema 25-28), and the
+    # 4.39.20 pin that followed took every one of them offline. 4.39.23 added
+    # schema 29, so nothing below 4.39.23 is safe for the fleet any more.
+    # ensure-auth-stack.sh raises a pin that is behind a box's database, but that
+    # is a safety net, not permission. Keep AUTHELIA_IMAGE in
+    # self-check/ensure-authelia.sh and tools/authelia-user-manager.sh in step.
+    image: authelia/authelia:4.39.25
+    container_name: authelia
+    hostname: authelia
+    cpu_shares: 80
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      AUTHELIA_SESSION_SECRET_FILE: /config/secrets/session
+      AUTHELIA_STORAGE_ENCRYPTION_KEY_FILE: /config/secrets/storage
+      AUTHELIA_IDENTITY_VALIDATION_RESET_PASSWORD_JWT_SECRET_FILE: /config/secrets/reset
+    volumes:
+      # configuration.yml (rendered) + db.sqlite + users_database.yml + secrets.
+      # Unlike the dex dir this holds the local account — back it up.
+      - ${DATA_ROOT:-/DATA}/AppData/auth/authelia:/config
+    expose:
+      - "443"
+    networks:
+      # Caddy reaches it here, for the browser.
+      pcs: null
+      # Dex reaches it here, by its public name: the alias exists only in this
+      # network's DNS scope, so only a member resolves local-auth.${DOMAIN} to
+      # this container. The dash name stays for a Dex still on the connector
+      # written before the move; the dot alias is also what moves the connector
+      # (local_auth_host, scripts/library/authelia-ready.sh).
+      authelia-internal:
+        aliases:
+          - local-auth.${DOMAIN}
+          - local-auth-${DOMAIN}
+
+  # =============================================================================
+  # AUTH-REGISTRAR - OIDC client registration (RFC 7591/7592) in front of Dex
+  # Maison registers a client for each app that declares `x-compose-app.oidc`
+  # (native-OIDC apps and AppShield 5 gates alike) and writes OIDC_ISSUER_URL /
+  # OIDC_CLIENT_ID / OIDC_CLIENT_SECRET into that app's .env; the template's own
+  # gates register the same way (scripts/library/oidc-gate.sh). Every redirect URI
+  # must be on the named app's own hosts (the suffixes below).
+  #
+  # Reachable ONLY on oidc-registration (Maison and the gate scripts' one-shot
+  # curl), never on `pcs` where the apps are: the endpoint mints clients. mesh-auth
+  # 2.0 removed the PTR-attested POST /register on :9092 that AppShield 4.x gates
+  # called themselves, with its in-container secret cache and internal_issuer_url.
+  # STATELESS: a client's registration access token is derived from
+  # REGISTRATION_TOKEN, and the caller keeps the secret.
+  # =============================================================================
+  auth-registrar:
+    image: ghcr.io/nsl-sh/mesh-auth:2.0.1
+    container_name: auth-registrar
+    hostname: auth-registrar
+    cpu_shares: 40
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      # The dot form, exactly as Dex's own `issuer:` (dex.config.yaml.tmpl): it is
+      # the `iss` of every token, so the two must match. Echoed as `issuer_url`.
+      ISSUER_URL: https://auth.${DOMAIN}
+      # Dex gRPC is reachable only on the isolated dex-internal net, via the
+      # network-scoped `dex-grpc` alias declared on the dex service (no fixed
+      # address needed — the registrar dials the alias).
+      DEX_GRPC_ADDR: dex-grpc:5557
+      # Allowed redirect-URI host suffixes (comma-separated). An app's permitted
+      # hosts are <app>-<suffix> for each; the registrar verifies every requested
+      # callback against this exact set. The .env value is derived from the box's
+      # routing domains (ensure-routing-domains.sh), the list Maison publishes
+      # apps on; the default here only covers a box that has not run it yet.
+      REDIRECT_HOST_SUFFIXES: "${REDIRECT_HOST_SUFFIXES:-${DOMAIN}}"
+      # Apps are also reached as <app>.${DOMAIN} (the dot form, see routing_domains):
+      # their callbacks there are accepted too.
+      REDIRECT_DOT_SUFFIXES: "${DOMAIN}"
+      # The one app whose client also gets callbacks on the BARE suffixes
+      # (${DOMAIN} itself, not just <app>-${DOMAIN}) — i.e. whoever the root
+      # domain reverse-proxies to in the Caddyfile.
+      #
+      # Deliberately the SAME variable that drives that Caddy block: "the app
+      # that owns the bare hostname" and "the app the bare hostname routes to"
+      # are then one fact rather than two settings that can drift.
+      #
+      # SINCE THE SPLIT the two read it in different projects, and they must be
+      # recreated together. The self-check does that (both deploys regenerate
+      # their .env from the mesh one), and so does scripts/tools/set-default-app.sh
+      # — the action Mesh Console's "default app" editor calls (mesh-console
+      # >= 1.2.0), which re-runs ensure-stack-up.sh then ensure-auth-stack.sh.
+      #
+      # It is a proxy upstream target, not an identity: `host.docker.internal`
+      # is legal here and is not a container name. The registrar validates it
+      # and falls back to "nobody owns the bare hosts" rather than guessing —
+      # check the `root app:` line in `docker logs auth-registrar` if a login on
+      # the bare domain still lands on <app>-${DOMAIN}.
+      ROOT_CLIENT_ID: "${DEFAULT_SERVICE_HOST:-maison}"
+      # Where an owner finishes setting the box up. While Dex is absent (no
+      # connector yet — see dex_wanted in scripts/library/common.sh) a registration
+      # answers 503 with this URL. Empty on a stock box: install.sh claims the
+      # account, so there is nothing to finish in a browser.
+      SETUP_URL: "${SETUP_URL:-}"
+      # The bearer token of the registration endpoint (required: mesh-auth 2.0
+      # refuses to start without it). Minted by ensure-auth-stack.sh into
+      # auth/.stack.env before this stack comes up; ensure-maison-stack.sh hands the
+      # same value to Maison as a managed secret.
+      REGISTRATION_TOKEN: "${OIDC_REGISTRATION_TOKEN:-}"
+      # Bound to the network-scoped alias below, so the endpoint exists only on
+      # oidc-registration (Maison), never on `pcs` (the apps): the dex-grpc trick.
+      DCR_LISTEN: auth-registrar-dcr:9093
+    expose:
+      - "9093"   # DCR, on oidc-registration only
+    networks:
+      dex-internal: null   # gRPC to Dex
+      oidc-registration:   # DCR from Maison and the gate scripts
+        aliases:
+          - auth-registrar-dcr
+    # NO depends_on: dex. Dex is absent while it has no connector (dex_wanted), and
+    # a depends_on would make every `up` of this stack start it again. The
+    # registrar dials Dex lazily and answers 503 while it is gone.
+
+  # =============================================================================
+  # AUTH-CONSOLE — this stack's web UI (NSL-SH/auth-console): Account (the local
+  # Authelia users) and Access (host accounts, SSH keys, login history).
+  #
+  # SECURITY: auth-console-app holds the Docker socket (it runs its host actions
+  # as a one-shot privileged `auth-console-runner` in the host's namespaces), so it
+  # is root-equivalent on the host. It is reachable only through its gate: NEVER
+  # add `ports:` or caddy labels to it. The app trusts only the HS256
+  # X-AppShield-Assertion the gate signs with AUTH_CONSOLE_ASSERTION_SECRET —
+  # every container on `pcs` can reach it directly, so plain X-Auth-* / Remote-*
+  # headers prove nothing — and checks the admin group per route itself.
+  #
+  # NO OIDC_REQUIRED_GROUPS, unlike mesh-console: a non-admin account must reach
+  # its own Account page. The admin-only routes answer 403 in the app.
+  #
+  # NAMES ARE LOAD-BEARING: the gate's client is registered as
+  # client_name=auth-console (redirects only on that name's hosts, back-channel
+  # logout to http://auth-console/…), and the gate's APP_NAME (from its hostname) is
+  # the assertion audience — so the gate owns `auth-console` and the backend takes
+  # `-app`.
+  #
+  # AUTH_CONSOLE_ASSERTION_SECRET is minted into auth/.stack.env by
+  # ensure-auth-stack.sh right before the deploy; deleting it re-mints it and
+  # only logs everyone out of this console.
+  # =============================================================================
+  auth-console:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: auth-console
+    hostname: auth-console
+    restart: unless-stopped
+    logging: *logging
+    # Unprivileged: the gate needs nothing but its own /data, the named volume below.
+    # A new volume is populated from the image's /data, which AppShield ships owned
+    # by 65534; a gate that cannot write there fails to persist sessions without
+    # saying so ("[session] save failed: permission denied").
+    user: "65534:65534"
+    cpu_shares: 40
+    mem_limit: 128m
+    expose:
+      - "80"
+    environment:
+      # STATIC OIDC (AppShield 5.0): a client of the box's Dex, of this gate's own.
+      # scripts/self-check/ensure-gate-clients.sh registers it over auth-registrar's
+      # RFC 7591 endpoint (library/oidc-gate.sh) and keeps its redirect URIs in step
+      # with the routing domains; the client lives in this stack's .stack.env. Until it exists the
+      # fallbacks keep the gate on "Sign-in is starting up" (a client Dex does not
+      # know), never on a password nobody has.
+      OIDC_ISSUER_URL: "https://auth.${DOMAIN}"
+      OIDC_CLIENT_ID: "${AUTH_CONSOLE_OIDC_CLIENT_ID:-auth-console}"
+      OIDC_CLIENT_SECRET: "${AUTH_CONSOLE_OIDC_CLIENT_SECRET:-unregistered}"
+      PUBLIC_URL: "${AUTH_CONSOLE_OIDC_PUBLIC_URL:-https://auth-console.${DOMAIN}}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # End of sign-out (AppShield >= 5.1): after Dex has ended its session and the
+      # back-channel has signed every gate out, hand the browser to the Local Account
+      # logout, or Authelia's own 30-day session signs the user straight back in.
+      LOGOUT_REDIRECT_URL: "https://local-auth.${DOMAIN}/logout"
+      # Discovery, the code exchange and the JWKS fetch go container to container;
+      # the issuer string, the tokens and every URL the browser sees stay public.
+      OIDC_INTERNAL_ISSUER_URL: "http://dex:5556"
+      BACKEND_HOST: "auth-console-app"
+      BACKEND_PORT: "8080"
+      LISTEN_PORT: "80"
+      SESSION_DURATION_HOURS: "720"
+      # Signs the identity assertion for auth-console-app, and verifies the control
+      # tokens it sends back (POST /AppShield/sessions/revoke when an account is
+      # deleted or its password reset).
+      IDENTITY_ASSERTION_SECRET: "${AUTH_CONSOLE_ASSERTION_SECRET}"
+      # The only path that answers without a login: a liveness probe, no data.
+      ALLOWED_PATHS: "api/health"
+    # No extra_hosts pin, no SSL_CERT_DIR, no mesh CA mount: the back-channel is
+    # OIDC_INTERNAL_ISSUER_URL above — see the mesh-console gate in the mesh stack's
+    # docker-compose.yml.
+    volumes:
+      # Login sessions: a named volume, outside the backed-up folder (doc/volumes.md).
+      - auth-console-gate-data:/data
+    depends_on:
+      - auth-console-app
+    networks:
+      pcs: null
+
+  auth-console-app:
+    # Publish the tag before moving this pin: a tag missing from ghcr costs every
+    # self-check the pull backoff.
+    image: ghcr.io/nsl-sh/auth-console:1.1.0
+    container_name: auth-console-app
+    hostname: auth-console-app
+    restart: unless-stopped
+    logging: *logging
+    # Root: it reads the mesh .env (mode 600) and talks to the Docker socket,
+    # which already makes it root-equivalent on the host.
+    user: "0:0"
+    cpu_shares: 40
+    mem_limit: 128m
+    environment:
+      IDENTITY_ASSERTION_SECRET: "${AUTH_CONSOLE_ASSERTION_SECRET}"
+      IDENTITY_ASSERTION_AUDIENCE: "auth-console"
+      APPSHIELD_GATE_URL: "http://auth-console"
+      # The mesh root as the HOST sees it. Host actions run in the host's mount
+      # namespace, so they need this path, not the /host-root mount below.
+      HOST_ROOT: "${DATA_ROOT:-/DATA}/AppData/mesh"
+      # The live scripts (ensure-template-sync.sh propagates scripts/ here), not
+      # the pristine template/ copy.
+      HOST_SCRIPTS: "${DATA_ROOT:-/DATA}/AppData/mesh/scripts"
+      # Both empty unless the box is run by an operator, and inert when empty.
+      # OPERATOR_API is the operator's control-plane base URL: with it the Access
+      # page shows, tags and can toggle the operator's support SSH key
+      # (GET <OPERATOR_API>/support/ssh-key). TRUSTED_PUBKEY_HOST_SUFFIXES is the
+      # comma-separated list of key-comment host suffixes the page marks as
+      # trusted. Set in the mesh .env by whatever provisions the box.
+      OPERATOR_API: "${OPERATOR_API:-}"
+      TRUSTED_PUBKEY_HOST_SUFFIXES: "${TRUSTED_PUBKEY_HOST_SUFFIXES:-}"
+      # The Local Account page the console links to (password, two-factor). Its
+      # built-in default is still the dash form.
+      LOCAL_AUTH_URL: "https://local-auth.${DOMAIN}"
+    expose:
+      - "8080"   # NEVER `ports:` — see the security note above
+    networks:
+      pcs: null
+    volumes:
+      # Read-only: the .env (DOMAIN, LOCAL_ADMIN_USER) and which scripts exist.
+      # Every write goes through a host action, never through this mount.
+      - ${DATA_ROOT:-/DATA}/AppData/mesh:/host-root:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+
+networks:
+  # Created by ensure_pcs_network, never by a stack — see the header.
+  pcs:
+    name: pcs
+    external: true
+  # Isolated gRPC-only net for the auth-registrar <-> Dex client-management API.
+  # internal: true → no egress (Dex's egress comes from the pcs network it is also
+  # on). App containers live only on pcs, so they cannot reach Dex's gRPC port
+  # (5557), which is bound to the `dex-grpc` alias on this net.
+  #
+  # OWNED BY THIS PROJECT, unlike pcs: both ends of it are in this stack, and
+  # nothing else may ever join it. It was created by the mesh project before the
+  # split; ensure-auth-stack.sh removes that one once it is empty (adopt_network)
+  # so compose recreates it with this project's labels.
+  #
+  # NO ipam BLOCK, DELIBERATELY. Addressing here is entirely dynamic: Dex is found
+  # by its network-scoped alias, not by a pinned address, so there is no reserved
+  # IP for the dynamic allocator to collide with and no subnet to keep clear of
+  # other host docker networks. See the alias note on the dex service.
+  dex-internal:
+    name: dex-internal
+    internal: true
+
+  # auth-registrar's RFC 7591 endpoint and Maison, nothing else. The DCR listener
+  # binds to the `auth-registrar-dcr` alias, which exists only in this network's
+  # DNS scope, so the apps on `pcs` cannot reach it even knowing the port.
+  # Created --internal by ensure_oidc_registration_network (library/common.sh,
+  # called by deploy-stack.sh) and owned by no stack, like `pcs`: the maison stack
+  # joins it too, and must still come up when this one could not.
+  oidc-registration:
+    name: oidc-registration
+    external: true
+
+  # Dex and Authelia, nothing else: the Local Account connector's back-channel.
+  # Not dex-internal, whose gRPC port is Dex's unauthenticated admin API — Authelia
+  # has no business reaching it, nor auth-registrar Authelia. internal: true, both
+  # members get their egress from pcs. Owned by this project.
+  authelia-internal:
+    name: authelia-internal
+    internal: true
+
+# Semi-transient state (doc/volumes.md): not in ${DATA_ROOT}/AppData/auth, so not in
+# this stack's backup, and left behind by a migration.
+volumes:
+  auth-console-gate-data:   # auth-console gate sessions
+
+# Tiles the stack in Maison's System grid (`view` is only the grid on a current
+# Maison; older images derive the lifecycle guard from it, so it stays). Every login
+# on the box goes through this stack, so it declares itself neither stoppable nor
+# uninstallable. It IS backed up (see `backup` below). The tile opens auth-console; webui-host is
+# the only field Maison substitutes ${DOMAIN} into, and it must match the gate's route
+# (stacks/auth/routes).
+x-compose-app:
+  schema_version: 2
+  id: auth
+  title:
+    en_us: Auth
+  category: pcs
+  developer: Yundera Team
+  view: system
+  webui-host: auth-console-${DOMAIN}
+  webui-scheme: https
+  webui-path: /
+  lifecycle:
+    stoppable: false
+    uninstallable: false
+    # Updated by the template that deploys it, not from a store: no row on Maison's Updates page.
+    updatable: false
+  # PERSISTENT, BUT NOT BACKED UP YET (doc/volumes.md): this folder is the box's
+  # persistent identity state.
+  #   authelia/   the local account, its 2FA devices, Authelia's secrets
+  #   dex/dex.db  the OIDC clients Maison and the gates registered; a lost one is not
+  #               re-registered until its caller's record changes (ensure-dex.sh)
+  #   .stack.env  the stack's minted secrets (DEX_SESSION_KEY, OIDC_REGISTRATION_TOKEN, ...)
+  # Everything semi-transient is in a named volume instead.
+  #
+  # skip: true until Maison can bring this stack back up without breaking it. A backup
+  # stops the stack and starts it again through Maison, and Maison's route sync
+  # (stackup.SyncRoutes) rewrites docker-compose.override.yml before every start: it
+  # keeps only the first name of each service the template rendered there (12 labels
+  # down to 3). Dex loses its issuer auth.${DOMAIN}, Authelia loses local-auth.${DOMAIN}
+  # (Dex drops that connector), and local sign-in fails until the next self-check
+  # re-renders the file. Seen on wisera 2026-12-17, the first backup with skip: false.
+  # The tile's Restart goes through the same path. When that is fixed: skip: false,
+  # exclude auth-console/gate-data/ (the gate's pre-2026-12 session folder).
+  backup:
+    skip: true
