@@ -226,6 +226,14 @@ type App struct {
 	// declares it, and so does one behind an AppShield 5 gate. See oidc.go.
 	OIDC *OIDC `yaml:"oidc,omitempty"`
 
+	// HostPorts are host ports Maison picks for the app, at random among the free
+	// ones, and keeps in its .env under each key — for a protocol no HTTP proxy
+	// carries, where any port will do. See hostports.go.
+	//
+	// Not raising SchemaVersion: an older build ignores the block, the variable
+	// stays unset, and the compose's own `${BT_PORT:-…}` default decides.
+	HostPorts map[string]HostPort `yaml:"host-ports,omitempty"`
+
 	// Problems are the declarations Parse refused and dropped: user-facing strings
 	// that are not a locale map with an en_us entry (see localized.go),
 	// requirements it cannot read (see requirements.go), and cost / accounts /
@@ -884,6 +892,8 @@ func Parse(ext map[string]any) (*App, error) {
 	problems = append(problems, reqProblems...)
 	ext, discProblems := checkDisclosure(ext)
 	problems = append(problems, discProblems...)
+	ext, portProblems := checkHostPorts(ext)
+	problems = append(problems, portProblems...)
 	b, err := yaml.Marshal(ext)
 	if err != nil {
 		return nil, err

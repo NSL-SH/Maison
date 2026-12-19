@@ -17,6 +17,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strconv"
 
 	"github.com/yundera/maison/internal/appenv"
 	"github.com/yundera/maison/internal/composecmd"
@@ -34,9 +35,11 @@ type Spec struct {
 	Certificates []xcomposeapp.Certificate
 	Secrets      xcomposeapp.StringMap
 	Variables    xcomposeapp.StringMap
-	Inputs       []xcomposeapp.Input
-	Files        []xcomposeapp.File
-	Steps        []xcomposeapp.Step
+	// HostPorts are the host ports Maison picks and keeps for the app (EnsureHostPorts).
+	HostPorts map[string]xcomposeapp.HostPort
+	Inputs    []xcomposeapp.Input
+	Files     []xcomposeapp.File
+	Steps     []xcomposeapp.Step
 	// OIDC is the app's request for a client of its own (see ensureOIDC), and
 	// MainHost the name its main service is reached at and Hosts the names all its
 	// services are, for the back-channel logout URI.
@@ -64,6 +67,7 @@ func Load(files []string) Spec {
 		spec.Certificates = ca.Certificates
 		spec.Secrets, spec.Variables, spec.Files, spec.Steps = ca.Secrets, ca.Variables, ca.Files, ca.Steps
 		spec.Inputs = ca.Inputs
+		spec.HostPorts = ca.HostPorts
 		if ca.OIDC != nil {
 			spec.OIDC = ca.OIDC
 			spec.MainHost, spec.Hosts = mainHost(fs, ca)
@@ -169,6 +173,10 @@ func UpWith(ctx context.Context, cfg config.Config, project, dir string, files [
 		writeRouteVars(cfg, project, dir, certVars)
 		restartAfterUp = append(restartAfterUp, restart...)
 		spec := Load(upFiles)
+		// Before converge: a secret, a variable or a seed file may name the port.
+		if _, err := EnsureHostPorts(cfg, project, dir, spec.HostPorts, avoid); err != nil {
+			return Spec{}, nil, nil, nil, err
+		}
 		outputs, err := converge(ctx, cfg, project, dir, spec, envinject.EnvFileVars(prior), migrate)
 		return spec, outputs, upFiles, routeVars, err
 	}
@@ -178,12 +186,24 @@ func UpWith(ctx context.Context, cfg config.Config, project, dir string, files [
 		return err
 	}
 	if err := composecmd.Up(ctx, dir, project, upFiles, envinject.Env(cfg, project)); err != nil {
-		// A host port Maison handed out that something outside Docker holds: Maison
-		// cannot see host processes, so compose is the real check. Pick another port
-		// and go through the whole pass once more — migrations excepted, they have
-		// run — saying so.
+		// A host port Maison handed out that something else holds — a web route's
+		// (ports renderer) or a declared host port. Maison checks Docker and, with
+		// the host's /proc, the host's sockets, but a socket can appear in between, so
+		// compose is the real check. Pick another port and go through the whole pass
+		// once more — migrations excepted, they have run — saying so.
 		port, ok := portInUse(err)
-		if !ok || cfg.Routing == nil || cfg.Routing().Renderer != routing.Ports {
+		if !ok {
+			return err
+		}
+		hostBefore := hostPortValues(dir, spec.HostPorts)
+		hostKey := ""
+		for k, v := range hostBefore {
+			if v == strconv.Itoa(port) {
+				hostKey = k
+			}
+		}
+		routesMode := cfg.Routing != nil && cfg.Routing().Renderer == routing.Ports
+		if hostKey == "" && !routesMode {
 			return err
 		}
 		var retryVars map[string]string
@@ -192,14 +212,24 @@ func UpWith(ctx context.Context, cfg config.Config, project, dir string, files [
 		if perr != nil {
 			return perr
 		}
-		key, now, moved := movedOff(routeVars, retryVars, port)
-		if !moved {
-			return err
+		var report incident.Report
+		if hostKey != "" {
+			now := hostPortValues(dir, spec.HostPorts)[hostKey]
+			if now == "" || now == strconv.Itoa(port) {
+				return err
+			}
+			report = hostPortIncident(project, port, hostKey, now)
+		} else {
+			key, now, moved := movedOff(routeVars, retryVars, port)
+			if !moved {
+				return err
+			}
+			report = portIncident(project, port, key, now)
 		}
 		if err := composecmd.Up(ctx, dir, project, upFiles, envinject.Env(cfg, project)); err != nil {
 			return err
 		}
-		cfg.ReportIncident(portIncident(project, port, key, now))
+		cfg.ReportIncident(report)
 	}
 	if len(restartAfterUp) > 0 {
 		if err := composecmd.Restart(ctx, dir, project, upFiles, envinject.Env(cfg, project), dedupe(restartAfterUp)); err != nil {

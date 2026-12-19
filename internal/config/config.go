@@ -67,7 +67,8 @@ type Config struct {
 	Routing func() routing.Setting
 
 	// PortsInUse returns the host ports published by containers of every project
-	// but exclude — what the ports renderer must not hand out. nil means unknown
+	// and the ports host processes listen on (HOST_PROC), less exclude's own
+	// — what the ports renderer and host-ports must not hand out. nil means unknown
 	// (no Docker), and only the other apps' .env files are consulted.
 	PortsInUse func(exclude string) map[int]bool
 

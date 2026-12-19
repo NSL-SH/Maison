@@ -11,9 +11,10 @@ package routes
 //   - otherwise the first free port in the range. Ports below 1024 always go there:
 //     whichever app was installed first would otherwise own the short address.
 //
-// Free means not published by another app's container and not kept in another
-// app's .env. Maison runs in a container and cannot see a host process bound
-// outside Docker; `docker compose up` is the real check (see stackup).
+// Free means not published by another app's container, not kept in another
+// app's .env, and (with the host's /proc mounted) not listened on by a host
+// process. A socket can still appear in between, so `docker compose up` is the
+// real check (see stackup).
 type PortPicker struct {
 	Taken     map[int]bool
 	Low, High int

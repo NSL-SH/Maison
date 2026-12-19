@@ -44,7 +44,7 @@ route is the web UI: the tile opens it and the app's `APP_URL` comes from it.
 | `renderer` | all | `ports`, `labels` or `external`. |
 | `bind` | ports | Host address ports are published on. Default `0.0.0.0`. |
 | `url-host` | ports | The address apps are told they live at (`APP_URL`). Empty means the address the dashboard was first opened at. |
-| `port-range` | ports | Where ports below 1024 and taken ones go. Default `[20000, 29999]`. |
+| `port-range` | all | Where ports below 1024 and taken ones go, and where an app's [`host-ports`](./x-compose-app.md#host-ports) are drawn from, whatever the renderer. Default `[20000, 29999]`. |
 | `dialect` | labels | The proxy's label grammar. `caddy` (the default and the only one today). |
 | `domains` | labels | The domains apps are published on. **The first is the primary**: tiles open there and `APP_URL` names it. Never empty. |
 | `cert-store` | labels | Where the proxy keeps its certificates (see below). Empty: apps' `certificates` are self-signed. |
@@ -158,11 +158,14 @@ renumbered silently. The rules:
 3. otherwise the first free port in `port-range`. Ports below 1024 always go there —
    whichever app was installed first would otherwise own the short address.
 
-*Free* means not published by another app's container and not kept in another app's
-`.env`. Maison runs in a container and cannot see a host process bound outside
-Docker, so `docker compose up` is the real check: when it reports a port already
-allocated, Maison picks the next one, retries once, and raises an incident naming
-the new address.
+*Free* means not published by another app's container, not kept in another app's
+`.env` (a route's `APP_PORT_<NAME>` or a [host port](./x-compose-app.md#host-ports)),
+and — with the host's `/proc` mounted (`HOST_PROC`) — not listened on by a host
+process. A socket can still appear in between, so `docker compose up` is the real
+check: when it reports a port already allocated, Maison picks the next one, retries
+once, and raises an incident naming the new address.
+
+Settings › Ports lists every port the host listens on, per network, and what holds it.
 
 A port the listing publishes itself is left to it, and used as the route's address.
 

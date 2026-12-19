@@ -78,6 +78,7 @@ func lintFile(path string) []string {
 		out = append(out, lintCredentials(dir, f.XComposeApp, a.Credentials)...)
 		out = append(out, lintPublishedPorts(f, a)...)
 		out = append(out, lintInputs(path, a)...)
+		out = append(out, lintHostPorts(path, a)...)
 		out = append(out, lintOIDC(f, a)...)
 	}
 	if d, err := f.Data(); err != nil {
@@ -247,4 +248,33 @@ func missingFile(dir, label string, s xcomposeapp.Script) []string {
 		return []string{fmt.Sprintf("%s: file %s is not in the app's folder", label, s.File)}
 	}
 	return nil
+}
+
+// lintHostPorts checks `host-ports` for what Parse cannot see: a key the compose
+// never reads — Maison would pick a port nothing publishes — and a key also
+// declared as a secret, a variable or an input, which would fight over one .env line.
+func lintHostPorts(path string, a *xcomposeapp.App) []string {
+	if len(a.HostPorts) == 0 {
+		return nil
+	}
+	raw, _ := os.ReadFile(path)
+	text := string(raw)
+	var out []string
+	for _, key := range a.HostPortKeys() {
+		if _, ok := a.Secrets[key]; ok {
+			out = append(out, fmt.Sprintf("host-ports.%s: also under secrets; Maison picks a host port itself — drop one", key))
+		}
+		if _, ok := a.Variables[key]; ok {
+			out = append(out, fmt.Sprintf("host-ports.%s: also under variables; Maison picks a host port itself — drop one", key))
+		}
+		for i, in := range a.Inputs {
+			if in.Env == key {
+				out = append(out, fmt.Sprintf("host-ports.%s: also inputs[%d]; Maison picks a host port itself — drop one", key, i))
+			}
+		}
+		if !regexp.MustCompile(`\$\{?` + regexp.QuoteMeta(key) + `\b`).MatchString(text) {
+			out = append(out, fmt.Sprintf("host-ports.%s: nothing in the compose reads ${%s}; publish it, e.g. ports: [\"${%s}:${%s}\"]", key, key, key, key))
+		}
+	}
+	return out
 }

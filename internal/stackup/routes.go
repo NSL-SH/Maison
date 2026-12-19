@@ -405,6 +405,17 @@ func takenPorts(cfg config.Config, project string, avoid map[int]bool) map[int]b
 			}
 		}
 	}
+	// The host ports apps were given (x-compose-app `host-ports`): another app's,
+	// and this one's own, so its web route and its peer port never coincide.
+	for p := range otherAppsHostPorts(cfg, project) {
+		taken[p] = true
+	}
+	dir := filepath.Join(cfg.AppsDir(), project)
+	for _, v := range hostPortValues(dir, declaredHostPorts(dir)) {
+		if n, err := strconv.Atoi(v); err == nil {
+			taken[n] = true
+		}
+	}
 	return taken
 }
 

@@ -114,6 +114,7 @@ with **every** field below set once, to show what a fully loaded block looks lik
 | **`folders`** | object[] | no | Directories **created and owned before every `up`**. See [Folders](#folders). |
 | **`secrets`** | map | no | Values **generated once** and ensured in the app's `.env`. See [Secrets and variables](#secrets-and-variables). |
 | **`variables`** | map | no | Templates ensured in the app's `.env` on **every** up. See [Secrets and variables](#secrets-and-variables). |
+| **`host-ports`** | map | no | Host ports Maison **picks at random** among the free ones and keeps in the app's `.env`, for a protocol no HTTP proxy carries where any port will do: `{ KEY: tcp \| udp \| tcp+udp }` or `{ KEY: { protocol, label? } }`. See [Host ports](#host-ports). | — |
 | **`credentials`** | object[] | no | The app's **initial logins**, shown to the operator the first time the app is opened. See [Credentials](#credentials). | — (a CasaOS app gets no credentials dialog) |
 | **`oidc`** | object | no | `{ callbacks, post_logout?, backchannel_logout?, scopes? }`, **paths only**. Asks for an OpenID Connect client of the app's own, for an app with **native** OIDC or an **AppShield 5 gate** in front of it. On a box whose deployment offers SSO, Maison registers it and writes `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` and `OIDC_DISCOVERY_URL` into the app's `.env`, plus `OIDC_INTERNAL_ISSUER_URL` when the provider has an internal address. See [OIDC](#oidc). | — |
 | **`files`** | object[] | no | Individual files Maison writes — the escape hatch beside the [seed tree](#the-seed-tree). See [Files](#files). |
@@ -699,6 +700,60 @@ depends on it and stops handing it to every new install.
 > reach of other apps and file shares, not of root. It removes a class of *silent
 > failure*; it is not a secrets manager and does not pretend to be one — the app
 > folder must keep working with a plain `docker compose up -d`.
+
+---
+
+## Host ports
+
+Some apps need a port on the host for a protocol an HTTP proxy cannot carry —
+BitTorrent, a libp2p swarm, WireGuard, a game server — and do not care which one.
+Hardcoding one in the listing means the second such app on a box, or a program
+already on the host, takes it first. `host-ports` asks Maison to pick:
+
+```yaml
+services:
+  qbittorrent:
+    environment:
+      TORRENTING_PORT: ${BT_PORT}            # the app announces it to its peers
+    ports:
+      - "${BT_PORT}:${BT_PORT}/tcp"
+      - "${BT_PORT}:${BT_PORT}/udp"
+
+x-compose-app:
+  requires: [public-ip]
+  host-ports:
+    BT_PORT: tcp+udp                         # short form: the protocol
+    # BT_PORT: { protocol: tcp+udp, label: { en_us: BitTorrent } }
+```
+
+- **Picked once, then kept.** Before the first start Maison draws a port at random
+  among the free ones in the box's port range (Settings › Routing, `port-range`,
+  default 20000–29999) and writes it into the app's `.env` under the key. Every later
+  start keeps it: peers have learnt it, a router forwards it.
+- **Free** means not published by any container, not kept by another app (its host
+  ports or its routes' `APP_PORT_<NAME>`), and — with the host's `/proc` mounted —
+  not listened on by any process on the host. Random rather than first-free, so an
+  uninstalled app's port is not handed straight to the next app its old peers would
+  still knock on.
+- **Pinning.** A value already in the `.env` is kept, whatever range it is in. Set the
+  key in the app's Config › Env to choose the port yourself.
+- **Moved only when it cannot work**: another app holds it (a backup restored from
+  another box), or `docker compose up` finds it taken. Maison then draws another,
+  retries the start once, and raises the `app.address.hostport` incident naming the
+  new port — a router forwarding the old one must be changed.
+- Publish the **same** number inside and outside (`${BT_PORT}:${BT_PORT}`): an app
+  that announces its port announces the one it listens on.
+- `protocol` (`tcp`, `udp`, `tcp+udp`; default `tcp`) is information — the
+  compose's `ports:` entries are what publish it — shown on Settings › Ports, where
+  every allocation is listed beside the ports the host has open.
+- The key is an ordinary variable name; `APP_*` is Maison's own and refused.
+  `maison lint` reports a key the compose never reads and one also declared under
+  `secrets`, `variables` or `inputs`.
+- A port published on every address is reachable from the internet only on a box
+  that has a public address: declare `requires: [public-ip]` (`maison lint` says so).
+- Not raising `schema_version`: an older build ignores the block and the variable
+  stays unset, so give it a default if the app must also start there
+  (`${BT_PORT:-6881}`).
 
 ---
 

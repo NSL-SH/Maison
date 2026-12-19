@@ -289,3 +289,30 @@ x-compose-app:
 		}
 	}
 }
+
+func TestLintHostPorts(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		os.WriteFile(p, []byte(body), 0o644)
+		return p
+	}
+	good := write("good.yml", "services: {bt: {image: a:1, ports: [\"${BT_PORT}:${BT_PORT}/tcp\", \"${BT_PORT}:${BT_PORT}/udp\"]}}\n"+
+		"x-compose-app:\n  title: {en_us: App}\n  requires: [public-ip]\n  host-ports: {BT_PORT: tcp+udp}\n")
+	unread := write("unread.yml", "services: {bt: {image: a:1}}\n"+
+		"x-compose-app:\n  title: {en_us: App}\n  host-ports: {BT_PORT: tcp}\n  secrets: {BT_PORT: hex:4}\n")
+
+	var out, errOut bytes.Buffer
+	runCLI([]string{"lint", good, unread}, nil, &out, &errOut)
+	for _, want := range []string{
+		unread + ": host-ports.BT_PORT: also under secrets",
+		unread + ": host-ports.BT_PORT: nothing in the compose reads ${BT_PORT}",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), good+":") {
+		t.Errorf("%s reported:\n%s", good, out.String())
+	}
+}

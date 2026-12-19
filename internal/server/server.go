@@ -222,8 +222,9 @@ func New(cfg config.Config, uiFS fs.FS) http.Handler {
 			log.Printf("docker: cannot reach daemon: %v", err)
 		}
 		s.dx = dx
-		// The ports renderer must not hand out a port another app's container
-		// already publishes.
+		// The ports renderer and host-ports must not hand out a port another app's
+		// container already publishes, nor one a host process listens on (with the
+		// host's /proc mounted; without it compose's bind failure is the check).
 		cfg.PortsInUse = func(exclude string) map[int]bool {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
@@ -241,6 +242,9 @@ func New(cfg config.Config, uiFS fs.FS) http.Handler {
 						out[int(p.Public)] = true
 					}
 				}
+			}
+			for p := range hostSocketPorts(conts, exclude) {
+				out[p] = true
 			}
 			return out
 		}
@@ -599,6 +603,7 @@ func New(cfg config.Config, uiFS fs.FS) http.Handler {
 		r.Get("/system/containers/untracked", s.handleUntrackedContainers)
 		r.Post("/system/containers/untracked/{id}/{action}", s.handleUntrackedAction)
 		r.Get("/system/apphistory", s.handleAppsHistory)
+		r.Get("/system/ports", s.handlePorts)
 		r.Get("/apps", s.handleListApps)
 		r.Get("/apps/{id}/config", s.handleGetConfig)
 		r.Put("/apps/{id}/config", s.handlePutConfig)

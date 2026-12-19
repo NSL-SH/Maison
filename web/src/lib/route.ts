@@ -41,6 +41,7 @@ export const SETTINGS_SECTIONS = [
   'updates',
   'backups',
   'resources',
+  'ports',
   'notifications',
   'sso',
   'device',

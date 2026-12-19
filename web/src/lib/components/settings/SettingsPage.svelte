@@ -21,6 +21,7 @@
   import UpdatesSection from './UpdatesSection.svelte'
   import BackupsSection from './BackupsSection.svelte'
   import ResourcesSection from './ResourcesSection.svelte'
+  import PortsSection from './PortsSection.svelte'
   import NotificationsSection from './NotificationsSection.svelte'
   import DeviceSection from './DeviceSection.svelte'
   import SsoSection from './SsoSection.svelte'
@@ -62,6 +63,11 @@
     resources: {
       label: 'resources',
       icon: 'M4 16l4-5 3 3 4-6 5 8',
+    },
+    // A plug: the doors the server has open.
+    ports: {
+      label: 'ports',
+      icon: 'M9 8v3M15 8v3M8 11h8v2a4 4 0 0 1-8 0zM12 17v2',
     },
     notifications: {
       label: 'notifications',
@@ -128,6 +134,8 @@
         <BackupsSection />
       {:else if current === 'resources'}
         <ResourcesSection />
+      {:else if current === 'ports'}
+        <PortsSection />
       {:else if current === 'notifications'}
         <NotificationsSection />
       {:else if current === 'sso'}
