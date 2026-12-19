@@ -1029,5 +1029,6 @@
   "ports_picked_none": "Aucune app installée n'en demande.",
   "ports_not_yet": "au prochain démarrage",
   "ports_show_virtual": "Afficher {count} réseaux internes (Docker, loopback)",
-  "ports_hide_virtual": "Masquer les réseaux internes"
+  "ports_hide_virtual": "Masquer les réseaux internes",
+  "ports_usually": "Habituellement {name}"
 }

@@ -232,11 +232,14 @@ func HostInterfaces() ([]HostInterface, bool) {
 type route4 struct {
 	iface      string
 	dest, mask uint32
+	metric     uint64
 }
 
 // parseRoutes reads /proc/net/route: Iface Destination Gateway Flags RefCnt Use
 // Metric Mask …, addresses in little-endian hex. The default route (mask 0) is
-// skipped: it contains every address and names none.
+// kept as the last resort: an address configured without a subnet route
+// (`noprefixroute`, as on Contabo's VPSs) is on the interface the box's traffic
+// leaves by.
 func parseRoutes(r io.Reader) []route4 {
 	var out []route4
 	sc := bufio.NewScanner(r)
@@ -252,10 +255,11 @@ func parseRoutes(r io.Reader) []route4 {
 		}
 		d, err1 := strconv.ParseUint(f[1], 16, 32)
 		m, err2 := strconv.ParseUint(f[7], 16, 32)
-		if err1 != nil || err2 != nil || m == 0 {
+		if err1 != nil || err2 != nil {
 			continue
 		}
-		out = append(out, route4{iface: f[0], dest: uint32(d), mask: uint32(m)})
+		metric, _ := strconv.ParseUint(f[6], 10, 64)
+		out = append(out, route4{iface: f[0], dest: uint32(d), mask: uint32(m), metric: metric})
 	}
 	return out
 }
@@ -266,7 +270,7 @@ func ifaceFor(routes []route4, ip net.IP) string {
 		return ""
 	}
 	a := binary.LittleEndian.Uint32(v4)
-	best, bestBits := "", -1
+	best, bestBits, bestMetric := "", -1, uint64(0)
 	for _, r := range routes {
 		if a&r.mask != r.dest {
 			continue
@@ -275,8 +279,8 @@ func ifaceFor(routes []route4, ip net.IP) string {
 		for m := r.mask; m != 0; m &= m - 1 {
 			bits++
 		}
-		if bits > bestBits {
-			best, bestBits = r.iface, bits
+		if bits > bestBits || (bits == bestBits && r.metric < bestMetric) {
+			best, bestBits, bestMetric = r.iface, bits, r.metric
 		}
 	}
 	return best

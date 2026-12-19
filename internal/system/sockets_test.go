@@ -50,7 +50,9 @@ docker0	000011AC	00000000	0001	0	0	0	0000FFFF	0	0	0
 wg0	0100000A	00000000	0005	0	0	0	FFFFFFFF	0	0	0
 `
 	routes := parseRoutes(strings.NewReader(in))
-	for addr, want := range map[string]string{"192.168.2.10": "eth0", "172.17.0.1": "docker0", "10.0.0.1": "wg0", "8.8.8.8": ""} {
+	for addr, want := range map[string]string{"192.168.2.10": "eth0", "172.17.0.1": "docker0", "10.0.0.1": "wg0",
+		// Configured noprefixroute (Contabo): only the default route contains it.
+		"77.216.215.22": "eth0"} {
 		if got := ifaceFor(routes, net.ParseIP(addr)); got != want {
 			t.Errorf("%s → %q, want %q", addr, got, want)
 		}

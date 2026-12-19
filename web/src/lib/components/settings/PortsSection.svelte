@@ -150,6 +150,26 @@
 
   const hiddenCount = $derived(groups.filter((g) => g.virtual).length)
 
+  /** What usually listens on a port a host's base system opens. Protocol names, so
+   *  not translated. */
+  const WELL_KNOWN: Record<string, string> = {
+    'tcp/22': 'SSH',
+    'tcp/25': 'SMTP',
+    'tcp/53': 'DNS',
+    'udp/53': 'DNS',
+    'udp/67': 'DHCP',
+    'udp/68': 'DHCP',
+    'tcp/111': 'rpcbind',
+    'udp/111': 'rpcbind',
+    'udp/123': 'NTP',
+    'udp/323': 'chrony (NTP)',
+    'udp/546': 'DHCPv6',
+    'tcp/631': 'CUPS (printing)',
+    'udp/5353': 'mDNS',
+    'tcp/5355': 'LLMNR (systemd-resolved)',
+    'udp/5355': 'LLMNR (systemd-resolved)',
+  }
+
   function holder(p: Row): { main: string; sub: string } {
     if (p.app) {
       const svc = p.service && p.service !== p.app ? ` / ${p.service}` : ''
@@ -166,6 +186,11 @@
       }
     }
     if (p.process) return { main: p.process, sub: $t('ports_host_program') }
+    // The host rarely lets Maison see which program holds a socket (AppArmor's
+    // docker-default profile refuses /proc/<pid>/fd), so a well-known port gets the
+    // service that usually sits there, said as a guess.
+    const usual = WELL_KNOWN[`${p.proto}/${p.port}`]
+    if (usual) return { main: $t('ports_usually', { name: usual }), sub: $t('ports_host_program') }
     return { main: $t('ports_unknown'), sub: '' }
   }
 </script>

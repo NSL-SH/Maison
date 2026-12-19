@@ -778,5 +778,6 @@
   "ports_picked_none": "没有已安装的应用需要。",
   "ports_not_yet": "下次启动时",
   "ports_show_virtual": "显示 {count} 个内部网络（Docker、环回）",
-  "ports_hide_virtual": "隐藏内部网络"
+  "ports_hide_virtual": "隐藏内部网络",
+  "ports_usually": "通常是 {name}"
 }
