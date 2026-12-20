@@ -100,6 +100,18 @@ type Plan struct {
 	// attaches nothing.
 	Network    string
 	NetworkRef string
+	// HostPorts are the host ports (x-compose-app `host-ports` with a service) to
+	// publish whatever the renderer: an app's peer port is not one of its routes.
+	HostPorts []HostPortPublish
+}
+
+// HostPortPublish is one host port Maison publishes on a service, with the same
+// number inside and outside: `"${KEY}:${KEY}/tcp"` and/or `/udp`.
+type HostPortPublish struct {
+	Service string
+	Key     string
+	TCP     bool
+	UDP     bool
 }
 
 // Sync reconciles the generated routing in override against p, using base for the
@@ -142,6 +154,7 @@ func Sync(base, override []byte, p Plan, resolve Resolver) ([]byte, error) {
 	if (p.Renderer == routing.Labels || p.Renderer == routing.External) && p.Network != "" {
 		attachNetwork(baseRoot, overRoot, p, resolve, manifest)
 	}
+	renderHostPorts(baseRoot, overRoot, p, manifest)
 
 	// Nothing was generated before and nothing is now. Hand the override back
 	// exactly as it came in: re-emitting it would rewrite the operator's file
@@ -379,6 +392,46 @@ func renderPorts(baseRoot, overRoot *yaml.Node, p Plan, manifest map[string][]st
 		}
 		manifest[e.Service] = append(manifest[e.Service], portsPrefix+entry)
 	}
+}
+
+// renderHostPorts publishes each host port on its service, templated on its key
+// so a hand-run compose publishes what Maison picked. Recorded in the manifest like
+// a route's entry, so a port that stops being published (an optional one on a box
+// that lost its public address, a key the listing dropped) is removed exactly.
+func renderHostPorts(baseRoot, overRoot *yaml.Node, p Plan, manifest map[string][]string) {
+	for _, h := range p.HostPorts {
+		if yamlnode.Get(yamlnode.Get(baseRoot, "services"), h.Service) == nil {
+			continue // maison lint reports it; nothing to attach the port to
+		}
+		var protos []string
+		if h.TCP {
+			protos = append(protos, "tcp")
+		}
+		if h.UDP {
+			protos = append(protos, "udp")
+		}
+		svcNode := yamlnode.EnsureMap(yamlnode.EnsureMap(overRoot, "services"), h.Service)
+		seq := yamlnode.Get(svcNode, "ports")
+		if seq == nil {
+			seq = &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
+			yamlnode.Set(svcNode, "ports", seq)
+		}
+		for _, proto := range protos {
+			entry := HostPortEntry(h.Key, proto)
+			if seqIndex(seq, entry) < 0 {
+				item := yamlnode.Scalar(entry)
+				item.Style = yaml.DoubleQuotedStyle
+				item.HeadComment = fmt.Sprintf("%s: host port %s", brand.Name, h.Key)
+				seq.Content = append(seq.Content, item)
+			}
+			manifest[h.Service] = append(manifest[h.Service], portsPrefix+entry)
+		}
+	}
+}
+
+// HostPortEntry is the ports: entry a host port is published with.
+func HostPortEntry(key, proto string) string {
+	return fmt.Sprintf("${%s}:${%s}/%s", key, key, proto)
 }
 
 // PortEntry is the ports: entry a route is published with.

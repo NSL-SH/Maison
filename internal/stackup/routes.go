@@ -77,6 +77,7 @@ func syncRoutes(cfg config.Config, project, dir string, files []string, avoid ma
 		Network:    resolve(AppNetRef),
 		NetworkRef: AppNetRef,
 	}
+	plan.HostPorts = hostPortPublishes(cfg, dir)
 
 	out, err := routes.Sync(base, override, plan, resolve)
 	if err != nil {

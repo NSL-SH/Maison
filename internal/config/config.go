@@ -72,6 +72,12 @@ type Config struct {
 	// (no Docker), and only the other apps' .env files are consulted.
 	PortsInUse func(exclude string) map[int]bool
 
+	// PublicIP is the box's public-ip capability as the store judges it — detection
+	// under the owner's override: "yes", "no" or "unknown". It decides whether an
+	// optional host port (x-compose-app `host-ports`) is picked and published. nil
+	// reads as unknown.
+	PublicIP func() string
+
 	// AppEnv returns the deployment's app-facing variables — the contents of
 	// .env.app (see internal/appenv), which Maison forwards into every app's .env.
 	// It is a function, not a map, for the same reason Routing is: the file belongs

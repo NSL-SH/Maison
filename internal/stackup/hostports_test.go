@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/yundera/maison/internal/config"
@@ -137,5 +138,59 @@ func TestHostPortAllocations(t *testing.T) {
 	got := HostPortAllocations(cfg)
 	if len(got) != 1 || got[0].App != "torrent" || got[0].Port != 24242 || got[0].Protocol != "tcp+udp" || got[0].Label.Value() != "BitTorrent" {
 		t.Fatalf("allocations = %+v", got)
+	}
+}
+
+func TestOptionalHostPortFollowsPublicIP(t *testing.T) {
+	cfg := rangeConfig(t, 30000, 30099)
+	ports := map[string]xcomposeapp.HostPort{"BT_PORT": {Protocol: "tcp+udp", Service: "app", Optional: true}}
+	dir := installHostPortApp(t, cfg, "torrent", "    BT_PORT: { protocol: tcp+udp, service: app, optional: true }\n", "")
+
+	for _, verdict := range []string{"no", "unknown"} {
+		v := verdict
+		cfg.PublicIP = func() string { return v }
+		if _, err := EnsureHostPorts(cfg, "torrent", dir, ports, nil); err != nil {
+			t.Fatal(err)
+		}
+		if got := readEnvFile(dir); strings.Contains(string(got), "BT_PORT") {
+			t.Fatalf("public-ip %s: BT_PORT written: %s", v, got)
+		}
+		if p := hostPortPublishes(cfg, dir); len(p) != 0 {
+			t.Fatalf("public-ip %s: published %+v", v, p)
+		}
+		if a := HostPortAllocations(cfg); len(a) != 1 || a[0].Active || !a[0].Optional {
+			t.Fatalf("public-ip %s: allocations %+v", v, a)
+		}
+	}
+
+	cfg.PublicIP = func() string { return "yes" }
+	if _, err := EnsureHostPorts(cfg, "torrent", dir, ports, nil); err != nil {
+		t.Fatal(err)
+	}
+	first := envVars(t, dir)["BT_PORT"]
+	if first == "" {
+		t.Fatal("public-ip yes: no port picked")
+	}
+	p := hostPortPublishes(cfg, dir)
+	if len(p) != 1 || p[0].Service != "app" || !p[0].TCP || !p[0].UDP {
+		t.Fatalf("publishes = %+v", p)
+	}
+
+	// Back to no: unpublished, but the value is kept for when it returns.
+	cfg.PublicIP = func() string { return "no" }
+	if _, err := EnsureHostPorts(cfg, "torrent", dir, ports, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(hostPortPublishes(cfg, dir)) != 0 || envVars(t, dir)["BT_PORT"] != first {
+		t.Fatalf("after losing the public IP: publishes %v, BT_PORT %s (was %s)", hostPortPublishes(cfg, dir), envVars(t, dir)["BT_PORT"], first)
+	}
+}
+
+func TestRequiredServiceHostPortIsAlwaysPublished(t *testing.T) {
+	cfg := rangeConfig(t, 30000, 30099)
+	cfg.PublicIP = func() string { return "no" }
+	dir := installHostPortApp(t, cfg, "kubo", "    SWARM_PORT: { protocol: tcp+udp, service: app }\n", "")
+	if p := hostPortPublishes(cfg, dir); len(p) != 1 || p[0].Key != "SWARM_PORT" {
+		t.Fatalf("publishes = %+v", p)
 	}
 }

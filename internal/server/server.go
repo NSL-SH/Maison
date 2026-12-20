@@ -41,6 +41,7 @@ import (
 	"github.com/yundera/maison/internal/secrets"
 	"github.com/yundera/maison/internal/system"
 	"github.com/yundera/maison/internal/usersettings"
+	"github.com/yundera/maison/internal/xcomposeapp"
 )
 
 // Server holds shared dependencies for the HTTP handlers.
@@ -249,6 +250,12 @@ func New(cfg config.Config, uiFS fs.FS) http.Handler {
 			return out
 		}
 		s.cfg.PortsInUse = cfg.PortsInUse
+		// Optional host ports are published only where the store would call the box
+		// reachable: the same judgement, overrides included (capabilities.go).
+		cfg.PublicIP = func() string {
+			return string(s.host(context.Background()).Has(xcomposeapp.CapPublicIP))
+		}
+		s.cfg.PublicIP = cfg.PublicIP
 		s.apps = apps.New(cfg, dx)
 		if cgroupstat.Available() {
 			s.cgroups = cgroupstat.NewTracker(cgroupstat.Root(), dx)

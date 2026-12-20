@@ -78,7 +78,7 @@ func lintFile(path string) []string {
 		out = append(out, lintCredentials(dir, f.XComposeApp, a.Credentials)...)
 		out = append(out, lintPublishedPorts(f, a)...)
 		out = append(out, lintInputs(path, a)...)
-		out = append(out, lintHostPorts(path, a)...)
+		out = append(out, lintHostPorts(path, f, a)...)
 		out = append(out, lintOIDC(f, a)...)
 	}
 	if d, err := f.Data(); err != nil {
@@ -250,17 +250,46 @@ func missingFile(dir, label string, s xcomposeapp.Script) []string {
 	return nil
 }
 
-// lintHostPorts checks `host-ports` for what Parse cannot see: a key the compose
-// never reads — Maison would pick a port nothing publishes — and a key also
-// declared as a secret, a variable or an input, which would fight over one .env line.
-func lintHostPorts(path string, a *xcomposeapp.App) []string {
+// lintHostPorts checks `host-ports` for what Parse cannot see:
+//   - a key also declared as a secret, a variable or an input (one .env line, two owners);
+//   - a key the compose never reads: the app has to be told the port it listens on;
+//   - with `service`: a service the compose lacks, and the listing publishing the
+//     port itself as well (Maison already does, in the override);
+//   - a port Maison publishes on every address without `requires: [public-ip]` —
+//     unless it is optional, which says the opposite, so `requires` beside it is
+//     reported too.
+func lintHostPorts(path string, f *composefile.File, a *xcomposeapp.App) []string {
 	if len(a.HostPorts) == 0 {
 		return nil
 	}
 	raw, _ := os.ReadFile(path)
 	text := string(raw)
+	needsIP := slices.Contains(a.Requires, xcomposeapp.CapPublicIP)
 	var out []string
 	for _, key := range a.HostPortKeys() {
+		h := a.HostPorts[key]
+		reads := regexp.MustCompile(`\$\{?` + regexp.QuoteMeta(key) + `\b`).MatchString(text)
+		publishes := regexp.MustCompile(`\$\{` + regexp.QuoteMeta(key) + `(:-[^}]*)?\}:`).MatchString(text)
+		switch {
+		case h.Service != "":
+			if _, ok := f.Services[h.Service]; !ok {
+				out = append(out, fmt.Sprintf("host-ports.%s.service: the compose has no service %q", key, h.Service))
+			}
+			if publishes {
+				out = append(out, fmt.Sprintf("host-ports.%s: Maison publishes it on service %s itself; drop the listing's own ports: entry", key, h.Service))
+			}
+			if !reads {
+				out = append(out, fmt.Sprintf("host-ports.%s: nothing in the compose reads ${%s}; pass it to the app so it listens on that port, e.g. environment: { PEER_PORT: \"${%s:-6881}\" }", key, key, key))
+			}
+		case !reads:
+			out = append(out, fmt.Sprintf("host-ports.%s: nothing in the compose reads ${%s}; publish it, e.g. ports: [\"${%s}:${%s}\"], or set service: and Maison publishes it", key, key, key, key))
+		}
+		switch {
+		case h.Optional && needsIP:
+			out = append(out, fmt.Sprintf("host-ports.%s: optional says the app works without a public address, requires: [public-ip] says it does not — drop one", key))
+		case !h.Optional && h.Service != "" && !needsIP:
+			out = append(out, fmt.Sprintf("host-ports.%s: Maison publishes it on every address, but the app does not declare requires: [public-ip] — add it, or make the port optional", key))
+		}
 		if _, ok := a.Secrets[key]; ok {
 			out = append(out, fmt.Sprintf("host-ports.%s: also under secrets; Maison picks a host port itself — drop one", key))
 		}
@@ -271,9 +300,6 @@ func lintHostPorts(path string, a *xcomposeapp.App) []string {
 			if in.Env == key {
 				out = append(out, fmt.Sprintf("host-ports.%s: also inputs[%d]; Maison picks a host port itself — drop one", key, i))
 			}
-		}
-		if !regexp.MustCompile(`\$\{?` + regexp.QuoteMeta(key) + `\b`).MatchString(text) {
-			out = append(out, fmt.Sprintf("host-ports.%s: nothing in the compose reads ${%s}; publish it, e.g. ports: [\"${%s}:${%s}\"]", key, key, key, key))
 		}
 	}
 	return out

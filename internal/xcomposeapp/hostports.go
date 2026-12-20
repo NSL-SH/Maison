@@ -17,11 +17,30 @@ import (
 // docs/x-compose-app.md, "Host ports".
 type HostPort struct {
 	// Protocol is what the port carries: tcp, udp or tcp+udp. It says which of the
-	// host's sockets compete with it and is what the Ports page shows; the compose's
-	// own `ports:` entries are what publish it.
+	// host's sockets compete with it, which `ports:` entries Maison writes when
+	// Service is set, and is what the Ports page shows.
 	Protocol string `yaml:"protocol,omitempty"`
 	// Label names the port for the operator ("BitTorrent"). Optional.
 	Label Localized `yaml:"label,omitempty"`
+	// Service is the compose service Maison publishes the port on itself — one
+	// `"${KEY}:${KEY}/<proto>"` entry per protocol, in the override. Empty: the
+	// listing's own `ports:` publish it.
+	Service string `yaml:"service,omitempty"`
+	// Optional is for an app that works without the port and better with it (a
+	// BitTorrent client that can still dial out): Maison picks and publishes it only
+	// on a box with the public-ip capability, and on any other box leaves the key
+	// unset and publishes nothing. Requires Service, since a compose cannot leave out
+	// a `ports:` entry whose variable is empty.
+	Optional bool `yaml:"optional,omitempty"`
+}
+
+// Active reports whether the port is picked and published on a box whose public-ip
+// capability is publicIP (requirements' yes / no / unknown). A required port always
+// is; an optional one only where the box is known to be reachable — unknown
+// publishes nothing, and the owner's "yes" override in Settings › App stores is
+// how a home server with a forwarded port says otherwise.
+func (h HostPort) Active(publicIP string) bool {
+	return !h.Optional || publicIP == "yes"
 }
 
 // Host-port protocols.
@@ -108,6 +127,29 @@ func checkHostPorts(ext map[string]any) (map[string]any, []string) {
 				} else {
 					entry["label"] = l
 				}
+			}
+			if s, ok := e["service"]; ok && s != nil {
+				name, ok := s.(string)
+				if !ok || strings.TrimSpace(name) == "" {
+					problems = append(problems, fmt.Sprintf("host-ports.%s.service: must be the name of a service in the compose", key))
+					continue
+				}
+				entry["service"] = strings.TrimSpace(name)
+			}
+			if o, ok := e["optional"]; ok && o != nil {
+				b, ok := o.(bool)
+				if !ok {
+					problems = append(problems, fmt.Sprintf("host-ports.%s.optional: must be true or false", key))
+					continue
+				}
+				entry["optional"] = b
+			}
+			// An optional port must be published by Maison: a listing's own
+			// `"${BT_PORT}:${BT_PORT}"` is invalid compose when the key is unset, so the
+			// listing cannot be the one to leave it out.
+			if entry["optional"] == true && entry["service"] == nil {
+				problems = append(problems, fmt.Sprintf("host-ports.%s: optional needs service — Maison publishes an optional port itself, on that service", key))
+				continue
 			}
 		default:
 			problems = append(problems, fmt.Sprintf("host-ports.%s: must be a protocol (tcp, udp, tcp+udp) or a mapping", key))

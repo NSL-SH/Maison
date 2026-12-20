@@ -38,6 +38,8 @@
     port: number
     protocol: string
     label?: Localized
+    optional?: boolean
+    active: boolean
   }
   interface Report {
     host_proc: boolean
@@ -287,8 +289,15 @@
                   {pick(a.label, $locale, '')}
                   <span class="mono dim" class:sub={!!a.label}>{a.key}</span>
                 </td>
-                <td class="mono port">{a.port || $t('ports_not_yet')}</td>
-                <td class="mono dim">{a.protocol.toUpperCase()}</td>
+                {#if !a.active}
+                  <td class="dim" title={$t('ports_inactive_title')}>{$t('ports_inactive')}</td>
+                {:else}
+                  <td class="mono port">{a.port || $t('ports_not_yet')}</td>
+                {/if}
+                <td class="mono dim">
+                  {a.protocol.toUpperCase()}
+                  {#if a.optional}<span class="sub">{$t('ports_optional')}</span>{/if}
+                </td>
               </tr>
             {/each}
           </tbody>

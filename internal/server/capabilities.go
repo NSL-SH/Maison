@@ -118,6 +118,7 @@ func (s *Server) handlePutCapabilities(w http.ResponseWriter, r *http.Request) {
 	if len(in) == 0 {
 		in = nil
 	}
+	before := s.host(r.Context()).Has(xcomposeapp.CapPublicIP)
 	if err := s.settings.SetCapabilities(in); err != nil {
 		status := http.StatusBadRequest
 		if errors.Is(err, usersettings.ErrManaged) {
@@ -127,5 +128,12 @@ func (s *Server) handlePutCapabilities(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	owner, _ := s.settings.Get().IsManaged("capabilities")
-	writeJSON(w, http.StatusOK, capabilitiesView{Host: s.host(r.Context()), ManagedBy: owner})
+	host := s.host(r.Context())
+	// An optional host port is published only where the box is reachable, so a
+	// change of verdict re-ups the running apps: theirs appear or go now rather
+	// than at the next restart. Republish leaves stopped apps alone.
+	if host.Has(xcomposeapp.CapPublicIP) != before && s.apps != nil {
+		go s.apps.Republish(context.Background())
+	}
+	writeJSON(w, http.StatusOK, capabilitiesView{Host: host, ManagedBy: owner})
 }

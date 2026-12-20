@@ -114,7 +114,7 @@ with **every** field below set once, to show what a fully loaded block looks lik
 | **`folders`** | object[] | no | Directories **created and owned before every `up`**. See [Folders](#folders). |
 | **`secrets`** | map | no | Values **generated once** and ensured in the app's `.env`. See [Secrets and variables](#secrets-and-variables). |
 | **`variables`** | map | no | Templates ensured in the app's `.env` on **every** up. See [Secrets and variables](#secrets-and-variables). |
-| **`host-ports`** | map | no | Host ports Maison **picks at random** among the free ones and keeps in the app's `.env`, for a protocol no HTTP proxy carries where any port will do: `{ KEY: tcp \| udp \| tcp+udp }` or `{ KEY: { protocol, label? } }`. See [Host ports](#host-ports). | — |
+| **`host-ports`** | map | no | Host ports Maison **picks at random** among the free ones and keeps in the app's `.env`, for a protocol no HTTP proxy carries where any port will do: `{ KEY: tcp \| udp \| tcp+udp }` or `{ KEY: { protocol, label?, service?, optional? } }`. With `service` Maison publishes it itself; `optional` ports are picked and published only on a box with a public address. See [Host ports](#host-ports). | — |
 | **`credentials`** | object[] | no | The app's **initial logins**, shown to the operator the first time the app is opened. See [Credentials](#credentials). | — (a CasaOS app gets no credentials dialog) |
 | **`oidc`** | object | no | `{ callbacks, post_logout?, backchannel_logout?, scopes? }`, **paths only**. Asks for an OpenID Connect client of the app's own, for an app with **native** OIDC or an **AppShield 5 gate** in front of it. On a box whose deployment offers SSO, Maison registers it and writes `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` and `OIDC_DISCOVERY_URL` into the app's `.env`, plus `OIDC_INTERNAL_ISSUER_URL` when the provider has an internal address. See [OIDC](#oidc). | — |
 | **`files`** | object[] | no | Individual files Maison writes — the escape hatch beside the [seed tree](#the-seed-tree). See [Files](#files). |
@@ -751,9 +751,66 @@ x-compose-app:
   `secrets`, `variables` or `inputs`.
 - A port published on every address is reachable from the internet only on a box
   that has a public address: declare `requires: [public-ip]` (`maison lint` says so).
+### Maison publishes it: `service`
+
+With `service`, Maison writes the `ports:` entries itself, into the app's
+`docker-compose.override.yml` (one `"${KEY}:${KEY}/tcp"` and/or `/udp` per
+protocol, recorded in `generated-routes` like a route's, so it is removed exactly
+when it stops applying). The listing then only tells the app its port:
+
+```yaml
+services:
+  kubo:
+    environment:
+      IPFS_SWARM_PORT: ${SWARM_PORT:-4001}
+x-compose-app:
+  requires: [public-ip]
+  host-ports:
+    SWARM_PORT: { protocol: tcp+udp, service: kubo }
+```
+
+Do not also publish it in the listing: `maison lint` reports both.
+
+### Works without it: `optional`
+
+Some apps work without an inbound port and better with one — a BitTorrent client
+still downloads by dialling out, Syncthing falls back to relays. Publishing a port
+on a box nobody can dial in to only opens a door that leads nowhere, so:
+
+```yaml
+services:
+  qbittorrent:
+    environment:
+      TORRENTING_PORT: ${BT_PORT:-6881}   # what it listens on inside; unpublished without BT_PORT
+x-compose-app:
+  host-ports:
+    BT_PORT: { protocol: tcp+udp, service: qbittorrent, optional: true }
+```
+
+- **The switch is the box's `public-ip` capability**, as the store judges it
+  (see [Requirements](#requirements)): detected, or the owner's *yes* / *no* override
+  in Settings › App stores — the *yes* is how a home server with a forwarded port says
+  it is reachable. *Unknown* publishes nothing.
+- **Yes:** the port is picked and published as any other. **No / unknown:** nothing is
+  picked, nothing published, and the key stays unset — so the compose's default is what
+  the app sees, and must be valid. A value picked earlier is kept in the `.env`, so the
+  app gets the same port back when the box becomes reachable.
+- **A change of the owner's override re-ups the running apps**, so the port appears or
+  goes at once; a change of detection is picked up at the app's next start.
+- `optional` **needs `service`**: a listing's own `"${BT_PORT}:${BT_PORT}"` is invalid
+  compose when the key is unset, so only Maison can leave the entry out.
+- An optional port is the opposite of `requires: [public-ip]` — the app is offered on
+  every box — and `maison lint` reports the two together. A required port with
+  `service` is published on every address, so it wants `requires: [public-ip]`.
+- Settings › Ports lists an optional port that is not published as such.
+
+### Older builds
+
 - Not raising `schema_version`: an older build ignores the block and the variable
   stays unset, so give it a default if the app must also start there
   (`${BT_PORT:-6881}`).
+- A port with `service` is published by Maison alone, so an older build publishes
+  nothing: the app runs as it would on a box with no public address.
 
 ---
 

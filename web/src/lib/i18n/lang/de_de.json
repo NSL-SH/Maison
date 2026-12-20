@@ -780,5 +780,8 @@
   "ports_not_yet": "beim nächsten Start",
   "ports_show_virtual": "{count} interne Netzwerke anzeigen (Docker, Loopback)",
   "ports_hide_virtual": "Interne Netzwerke ausblenden",
-  "ports_usually": "Üblicherweise {name}"
+  "ports_usually": "Üblicherweise {name}",
+  "ports_inactive": "Nicht veröffentlicht",
+  "ports_inactive_title": "Diese App funktioniert ohne den Port. Er wird nur auf einem Server mit öffentlicher Adresse geöffnet: siehe App-Stores › Was dieser Server Apps bietet.",
+  "ports_optional": "optional"
 }

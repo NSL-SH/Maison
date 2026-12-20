@@ -15,6 +15,7 @@ import (
 	"github.com/yundera/maison/internal/config"
 	"github.com/yundera/maison/internal/envinject"
 	"github.com/yundera/maison/internal/incident"
+	"github.com/yundera/maison/internal/routes"
 	"github.com/yundera/maison/internal/routing"
 	"github.com/yundera/maison/internal/xcomposeapp"
 )
@@ -71,9 +72,16 @@ func EnsureHostPorts(cfg config.Config, project, dir string, ports map[string]xc
 		}
 	}
 
+	pub := publicIP(cfg)
 	out := map[string]string{}
 	var moved []string
 	for _, key := range sortedHostPortKeys(ports) {
+		if !ports[key].Active(pub) {
+			// An optional port on a box nobody can dial in to: nothing is picked and
+			// nothing published. A value already in the .env stays, so the app gets
+			// the same port back if the box becomes reachable.
+			continue
+		}
 		kept, err := strconv.Atoi(have[key])
 		if err == nil && kept > 0 && kept <= 65535 && !avoid[kept] && !held[kept] {
 			taken[kept] = true
@@ -129,12 +137,47 @@ type AppHostPort struct {
 	Port     int                   `json:"port"`
 	Protocol string                `json:"protocol"`
 	Label    xcomposeapp.Localized `json:"label,omitempty"`
+	// Optional ports are picked and published only on a box with a public
+	// address; Active says whether this box is one (always true otherwise).
+	Optional bool `json:"optional,omitempty"`
+	Active   bool `json:"active"`
+}
+
+// publicIP is the box's public-ip capability: yes, no or unknown.
+func publicIP(cfg config.Config) string {
+	if cfg.PublicIP == nil {
+		return "unknown"
+	}
+	return cfg.PublicIP()
+}
+
+// hostPortPublishes is what Maison publishes for the app in dir itself: each
+// declared host port with a service, when it is active on this box.
+func hostPortPublishes(cfg config.Config, dir string) []routes.HostPortPublish {
+	ports := declaredHostPorts(dir)
+	pub := ""
+	var out []routes.HostPortPublish
+	for _, key := range sortedHostPortKeys(ports) {
+		h := ports[key]
+		if h.Service == "" {
+			continue
+		}
+		if h.Optional && pub == "" {
+			pub = publicIP(cfg)
+		}
+		if !h.Active(pub) {
+			continue
+		}
+		out = append(out, routes.HostPortPublish{Service: h.Service, Key: key, TCP: h.TCP(), UDP: h.UDP()})
+	}
+	return out
 }
 
 // HostPortAllocations lists every host port the installed apps declare, with the
 // value each holds in its .env (0 before its first start).
 func HostPortAllocations(cfg config.Config) []AppHostPort {
 	var out []AppHostPort
+	pub := ""
 	dirs, _ := filepath.Glob(filepath.Join(cfg.AppsDir(), "*", "docker-compose.yml"))
 	for _, base := range dirs {
 		dir := filepath.Dir(base)
@@ -145,9 +188,18 @@ func HostPortAllocations(cfg config.Config) []AppHostPort {
 		have := envinject.EnvFileVars(readEnvFile(dir))
 		for _, key := range sortedHostPortKeys(app) {
 			n, _ := strconv.Atoi(have[key])
+			h := app[key]
+			active := true
+			if h.Optional {
+				if pub == "" {
+					pub = publicIP(cfg)
+				}
+				active = h.Active(pub)
+			}
 			out = append(out, AppHostPort{
 				App: filepath.Base(dir), Key: key, Port: n,
-				Protocol: app[key].Protocol, Label: app[key].Label,
+				Protocol: h.Protocol, Label: h.Label,
+				Optional: h.Optional, Active: active,
 			})
 		}
 	}

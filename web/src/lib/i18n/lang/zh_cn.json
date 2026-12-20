@@ -779,5 +779,8 @@
   "ports_not_yet": "下次启动时",
   "ports_show_virtual": "显示 {count} 个内部网络（Docker、环回）",
   "ports_hide_virtual": "隐藏内部网络",
-  "ports_usually": "通常是 {name}"
+  "ports_usually": "通常是 {name}",
+  "ports_inactive": "未发布",
+  "ports_inactive_title": "此应用无需该端口即可运行。仅在有公网地址的服务器上开放：见 应用商店源 › 此服务器为应用提供的能力。",
+  "ports_optional": "可选"
 }

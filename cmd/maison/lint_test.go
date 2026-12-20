@@ -316,3 +316,35 @@ func TestLintHostPorts(t *testing.T) {
 		t.Errorf("%s reported:\n%s", good, out.String())
 	}
 }
+
+func TestLintHostPortsServiceAndOptional(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		os.WriteFile(p, []byte(body), 0o644)
+		return p
+	}
+	head := "x-compose-app:\n  title: {en_us: App}\n"
+	optional := write("optional.yml", "services: {bt: {image: a:1, environment: {PEER: \"${BT_PORT:-6881}\"}}}\n"+head+
+		"  host-ports: {BT_PORT: {protocol: tcp+udp, service: bt, optional: true}}\n")
+	both := write("both.yml", "services: {bt: {image: a:1, environment: {PEER: \"${BT_PORT:-6881}\"}, ports: [\"${BT_PORT:-6881}:${BT_PORT:-6881}\"]}}\n"+head+
+		"  requires: [public-ip]\n  host-ports: {BT_PORT: {protocol: tcp, service: bt, optional: true}}\n")
+	required := write("required.yml", "services: {ipfs: {image: a:1, environment: {SWARM: \"${SWARM_PORT}\"}}}\n"+head+
+		"  host-ports: {SWARM_PORT: {protocol: tcp+udp, service: kubo}}\n")
+
+	var out, errOut bytes.Buffer
+	runCLI([]string{"lint", optional, both, required}, nil, &out, &errOut)
+	for _, want := range []string{
+		both + ": host-ports.BT_PORT: Maison publishes it on service bt itself",
+		both + ": host-ports.BT_PORT: optional says the app works without a public address",
+		required + ": host-ports.SWARM_PORT.service: the compose has no service \"kubo\"",
+		required + ": host-ports.SWARM_PORT: Maison publishes it on every address, but the app does not declare requires: [public-ip]",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), optional+":") {
+		t.Errorf("%s reported:\n%s", optional, out.String())
+	}
+}
