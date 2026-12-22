@@ -214,7 +214,8 @@ The same line works on both sides of an install, because on both sides the compo
 is on disk: in a store, it resolves inside the app's folder in the extracted store
 tree; once installed, inside `/DATA/AppData/<app>/`. Maison serves store assets
 from `/api/store/<id>/asset/<path>` and the installed tile's icon from
-`/api/apps/<app>/icon`, so nothing on the page is a request to a third party.
+`/api/apps/<app>/icon` (an app without one gets a letter tile there, never a 404), so
+nothing on the page is a request to a third party.
 
 Prefer this to a URL. A store that ships its own art — which is every store; the
 CDN links in them point back at the store's own repository — otherwise pays a

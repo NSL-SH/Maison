@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/yundera/maison/internal/appicon"
 	"github.com/yundera/maison/internal/apps"
 	"github.com/yundera/maison/internal/appstore"
 	"github.com/yundera/maison/internal/installer"
@@ -322,20 +323,25 @@ func (s *Server) handleDismissApp(w http.ResponseWriter, r *http.Request) {
 
 // handleAppIcon serves an installed app's icon from its folder — the copy taken
 // at install (see internal/appicon), which is what the app list points every tile
-// at. 404 when the app has no copy: the client asked for a URL the list did not
-// hand it, and there is nothing to fall back to here.
+// at. An app with no copy, or no longer installed, gets a letter tile rather than a
+// 404: the dashboard paints from the app list the browser cached before the server
+// has answered, so it asks for the icons of apps removed since, all at once, and
+// that burst of 404s reads as a scan to the box's guard (it banned an owner,
+// 2026-12-22). Cached for a minute only, so an icon that arrives soon shows.
 //
 // no-cache, not no-store: the icon is unchanged between updates and worth
 // revalidating rather than refetching, but a browser holding last version's icon
 // for a heuristic hour after an update is exactly what this must not do.
 func (s *Server) handleAppIcon(w http.ResponseWriter, r *http.Request) {
-	if s.apps == nil {
-		http.NotFound(w, r)
-		return
+	id := chi.URLParam(r, "id")
+	path := ""
+	if s.apps != nil {
+		path = s.apps.IconPath(id)
 	}
-	path := s.apps.IconPath(chi.URLParam(r, "id"))
 	if path == "" {
-		http.NotFound(w, r)
+		w.Header().Set("Content-Type", "image/svg+xml")
+		w.Header().Set("Cache-Control", "private, max-age=60")
+		_, _ = w.Write(appicon.Letter(id))
 		return
 	}
 	w.Header().Set("Cache-Control", "no-cache")

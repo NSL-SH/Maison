@@ -46,9 +46,21 @@ func TestAppIconIsServedFromTheAppFolder(t *testing.T) {
 		t.Errorf("cache-control = %q, want no-cache (revalidate, so an update's icon shows)", cc)
 	}
 
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/apps/plain/icon", nil))
-	if rec.Code != http.StatusNotFound {
-		t.Errorf("an app with no copied icon: status = %d, want 404", rec.Code)
+	// No copied icon, no such app: a letter tile, never a 404 (see handleAppIcon).
+	for id, letter := range map[string]string{"plain": "P", "removed": "R"} {
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/apps/"+id+"/icon", nil))
+		if rec.Code != http.StatusOK {
+			t.Errorf("%s: status = %d, want 200", id, rec.Code)
+		}
+		if ct := rec.Header().Get("Content-Type"); ct != "image/svg+xml" {
+			t.Errorf("%s: content-type = %q, want image/svg+xml", id, ct)
+		}
+		if cc := rec.Header().Get("Cache-Control"); cc != "private, max-age=60" {
+			t.Errorf("%s: cache-control = %q, want a short max-age", id, cc)
+		}
+		if !strings.Contains(rec.Body.String(), ">"+letter+"</text>") {
+			t.Errorf("%s: body = %s, want the letter %s", id, rec.Body, letter)
+		}
 	}
 }
