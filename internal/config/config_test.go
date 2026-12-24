@@ -90,8 +90,8 @@ func TestProvisionedSMTPFillsAddressesFromTheDeployment(t *testing.T) {
 		return map[string]string{"APP_DOMAIN": "john.nsl.sh", "APP_EMAIL": "john@example.com"}
 	}
 	got := c.ProvisionedSMTP()
-	if got.From != "noreply@john.nsl.sh" || got.To != "john@example.com" {
-		t.Errorf("addresses = %q -> %q, want noreply@john.nsl.sh -> john@example.com", got.From, got.To)
+	if got.From != "maison@john.nsl.sh" || got.To != "john@example.com" {
+		t.Errorf("addresses = %q -> %q, want maison@john.nsl.sh -> john@example.com", got.From, got.To)
 	}
 	if got.Port != 587 {
 		t.Errorf("Port = %d, want the submission port by default", got.Port)

@@ -1097,7 +1097,7 @@ The deployment's layer is the environment, read at boot into `config.Config.SMTP
 | `SMTP_HOST` | The relay. **The switch — no default.** Unset means this deployment ships no mail, which is the standalone local install and must stay silent rather than dial a guess. |
 | `SMTP_PORT` | Defaults to 587. An unparseable or out-of-range value falls back rather than failing the boot. |
 | `SMTP_USER` / `SMTP_PASS` | Optional; sent only if the relay advertises `AUTH`. |
-| `SMTP_FROM` | Defaults to `noreply@${APP_DOMAIN}`. |
+| `SMTP_FROM` | Defaults to `maison@${APP_DOMAIN}`. |
 | `SMTP_TO` | Defaults to `${APP_EMAIL}` — the box's owner. |
 | `SMTP_SECURITY` | `starttls` (default, opportunistic), `tls`, or `none`. |
 

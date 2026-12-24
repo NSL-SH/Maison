@@ -39,7 +39,7 @@ The Maison-owned files are written atomically (temp file + rename).
 
 | Setting | Value | Notes |
 |---|---|---|
-| `smtp` | `{host, port, user, pass, from, to, security}` | `pass` may be a secret reference. Empty `from`/`to` fall back to `noreply@APP_DOMAIN` / `APP_EMAIL`. |
+| `smtp` | `{host, port, user, pass, from, to, security}` | `pass` may be a secret reference. Empty `from`/`to` fall back to `maison@APP_DOMAIN` / `APP_EMAIL`. |
 | `routing` | `{renderer, bind, url-host, port-range, dialect, domains, url-template}` | How apps are reached: see [`routing.md`](./routing.md). Same validation as the dashboard's editor. A change republishes every app. |
 | `feedback` | `{url, token}` | `token` should be a secret reference. Never user-editable. |
 | `capabilities` | `{"public-ip": "yes", …}` | What the box offers apps, overriding detection: capability name (`public-ip`, `gpu-nvidia`, `gpu-dri`) → `auto` \| `yes` \| `no`; absent is `auto`. The store hides apps that require a capability the box effectively lacks. See [Capabilities](#capabilities). |

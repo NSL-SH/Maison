@@ -325,7 +325,7 @@ func (c Config) ProvisionedSMTP() notify.SMTP {
 	}
 	if s.From == "" {
 		if d := c.AppDomain(); d != "" {
-			s.From = "noreply@" + d
+			s.From = "maison@" + d
 		}
 	}
 	if s.To == "" {
@@ -335,12 +335,12 @@ func (c Config) ProvisionedSMTP() notify.SMTP {
 }
 
 // MailIdentity is the deployment's own sender and recipient, from .env.app:
-// noreply@APP_DOMAIN and APP_EMAIL, read live. It is what fills a transport's
+// maison@APP_DOMAIN and APP_EMAIL, read live. It is what fills a transport's
 // From/To when no setting named one — whoever provides the relay, env or a managed
 // setting — so a box that changes owner or domain mails the new one.
 func (c Config) MailIdentity() (from, to string) {
 	if d := c.AppDomain(); d != "" {
-		from = "noreply@" + d
+		from = "maison@" + d
 	}
 	return from, c.appEnv()["APP_EMAIL"]
 }
