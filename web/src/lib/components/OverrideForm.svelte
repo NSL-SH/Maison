@@ -157,7 +157,7 @@
     {#if form.webui}
       <div class="group">Opening URL</div>
       {@render select('Scheme', form.webui.scheme, ['https', 'http'])}
-      {@render scalar('Host', form.webui.host, 'e.g. myapp-${APP_DOMAIN}')}
+      {@render scalar('Host', form.webui.host, 'e.g. myapp.${APP_DOMAIN}')}
       {@render scalar('Port', form.webui.port, '(none — 443 via the gateway)')}
       {@render scalar('Path', form.webui.path, '/')}
       <p class="note url">

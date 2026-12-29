@@ -48,7 +48,7 @@ func appFolder(t *testing.T) (config.Config, string) {
 	cfg := testConfig(t)
 	cfg.Routing = func() routing.Setting {
 		return routing.Effective(&routing.Setting{Renderer: routing.Labels, Domains: []domains.Domain{
-			{Name: "primary", Domain: routing.PrimaryTemplate},
+			{Name: "primary", Domain: routing.DashTemplate},
 			{Name: "sslip", Domain: "{name}-${APP_PUBLIC_IP_DASH}.sslip.io"},
 		}}, nil, "")
 	}
@@ -105,6 +105,24 @@ func TestUpNeverWritesTheStoresCompose(t *testing.T) {
 	// declaration is still the one in the file.
 	if n := strings.Count(storeCompose, "networks: [pcs]"); n != 2 {
 		t.Fatalf("fixture no longer covers the multi-service case (%d attachments)", n)
+	}
+}
+
+// A box with a domain and no routing setting opens apps on the dot form. A listing
+// that labels itself on the dash one has to answer there too, or its tile leads nowhere.
+func TestDefaultRoutingPutsADashListingOnTheDotForm(t *testing.T) {
+	cfg, dir := appFolder(t)
+	cfg.Routing = func() routing.Setting {
+		return routing.Effective(nil, map[string]string{"APP_DOMAIN": "box.nsl.sh"}, "")
+	}
+	prepareFolder(t, cfg, dir)
+
+	override, err := os.ReadFile(filepath.Join(dir, "docker-compose.override.yml"))
+	if err != nil {
+		t.Fatalf("override: %v", err)
+	}
+	if !strings.Contains(string(override), "outline.${APP_DOMAIN}") {
+		t.Fatalf("no dot-form route:\n%s", override)
 	}
 }
 

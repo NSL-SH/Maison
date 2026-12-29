@@ -67,10 +67,10 @@ func TestRoutingViewCarriesTheEffectiveSettingAndAPreview(t *testing.T) {
 	if got.Setting != nil || got.Effective.Renderer != routing.Labels {
 		t.Errorf("setting = %+v, effective = %+v; want none stored, labels in effect", got.Setting, got.Effective)
 	}
-	if !strings.Contains(got.Preview.Override, "caddy_0: myapp-${APP_DOMAIN}") {
+	if !strings.Contains(got.Preview.Override, "caddy_0: myapp.${APP_DOMAIN}") {
 		t.Errorf("preview does not show the generated route:\n%s", got.Preview.Override)
 	}
-	if got.Preview.Vars["APP_URL"] != "https://myapp-box.example.com" {
+	if got.Preview.Vars["APP_URL"] != "https://myapp.box.example.com" {
 		t.Errorf("preview APP_URL = %q", got.Preview.Vars["APP_URL"])
 	}
 	if got.Vars["APP_PUBLIC_IP_DASH"] != "10-0-0-1" {

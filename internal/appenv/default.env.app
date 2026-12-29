@@ -30,7 +30,7 @@ APP_NET=mesh
 
 # --- routing ---------------------------------------------------------------
 # The deployment's base domain and public IP. Store apps template their Caddy
-# labels with these (`myapp-${APP_DOMAIN}`, `myapp-${APP_PUBLIC_IP_DASH}.sslip.io`),
+# labels with these (`myapp.${APP_DOMAIN}`, `myapp-${APP_PUBLIC_IP_DASH}.sslip.io`),
 # so if the box moves, every app follows on its next start. Leave empty on a local
 # install with no reverse proxy — apps then have no reachable web address.
 APP_DOMAIN=

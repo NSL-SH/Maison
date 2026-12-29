@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 
 	"github.com/yundera/maison/internal/domains"
@@ -37,9 +38,24 @@ const (
 	DefaultPortHigh = 29999
 )
 
-// PrimaryTemplate is the primary domain of a deployment that has a domain and no
-// routing setting: the `<app>-<domain>` shape every store listing has used.
-const PrimaryTemplate = "{name}-${APP_DOMAIN}"
+// The domains of a deployment that has a domain and no routing setting.
+const (
+	// PrimaryTemplate is the primary: the dot form, `<app>.<domain>`.
+	PrimaryTemplate = "{name}.${APP_DOMAIN}"
+	// DashTemplate is the deprecated dash form, `<app>-<domain>`. It stays routed
+	// behind the primary: it is the shape listings that label themselves are written
+	// in, so their groups are found (and cloned onto the primary), and addresses
+	// handed out before the dot form keep answering.
+	DashTemplate = "{name}-${APP_DOMAIN}"
+)
+
+// defaultDomains are those two, primary first.
+func defaultDomains() []domains.Domain {
+	return []domains.Domain{
+		{Name: "primary", Domain: PrimaryTemplate},
+		{Name: "dash", Domain: DashTemplate},
+	}
+}
 
 // Setting is the routing setting as stored and as edited.
 type Setting struct {
@@ -161,10 +177,9 @@ func checkOverlap(doms []domains.Domain) error {
 // Effective is the setting the box runs on: the stored one with its defaults
 // filled in, or — when nothing is stored — the default for this deployment.
 //
-// A deployment with a domain and no setting routes the way it always has: labels
-// on that one domain, which every store listing's own caddy labels already cover,
-// so upgrading changes nothing until the deployment states its routing. One with no
-// domain is a standalone install, which the ports renderer is for.
+// A deployment with a domain and no setting gets labels on that domain, in the dot
+// form first and the deprecated dash form behind it (see defaultDomains). One with
+// no domain is a standalone install, which the ports renderer is for.
 //
 // seen is the host the dashboard was first opened at (see the server); it fills a
 // ports setting's url-host when the operator has not set one.
@@ -174,7 +189,7 @@ func Effective(stored *Setting, env map[string]string, seen string) Setting {
 	case stored != nil:
 		s = *stored
 	case env["APP_DOMAIN"] != "":
-		s = Setting{Renderer: Labels, Domains: []domains.Domain{{Name: "primary", Domain: PrimaryTemplate}}}
+		s = Setting{Renderer: Labels, Domains: defaultDomains()}
 	default:
 		s = Setting{Renderer: Ports}
 	}
@@ -195,16 +210,23 @@ func Effective(stored *Setting, env map[string]string, seen string) Setting {
 
 // Migrate turns the old "additional domains" list (Settings › Domains, before the
 // routing setting) into a routing setting: the labels renderer, the deployment's
-// domain as the primary, and every old entry after it. An old entry has no {name}
-// placeholder and Template reads it as `{name}-<host>`, which is what it meant.
+// domain as the primary (see defaultDomains), and every old entry after it. An old
+// entry has no {name} placeholder and Template reads it as `{name}-<host>`, which is
+// what it meant. One that is already a default domain takes that one's place, with
+// its own name and labels.
 func Migrate(old []domains.Domain) *Setting {
 	if len(old) == 0 {
 		return nil
 	}
-	doms := []domains.Domain{{Name: "primary", Domain: PrimaryTemplate}}
+	doms := defaultDomains()
 	for _, d := range old {
 		d.Domain = d.Template()
-		doms = append(doms, d)
+		same := func(x domains.Domain) bool { return x.Domain == d.Domain }
+		if i := slices.IndexFunc(doms, same); i >= 0 {
+			doms[i] = d
+		} else {
+			doms = append(doms, d)
+		}
 	}
 	return &Setting{Renderer: Labels, Dialect: dialect.Caddy.Name(), Domains: doms}
 }

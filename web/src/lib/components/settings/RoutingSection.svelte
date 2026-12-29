@@ -357,7 +357,7 @@
               <div class="top">
                 {#if i === 0}<span class="badge">{$t('routing_primary')}</span>{/if}
                 <input class="name" placeholder={$t('domain_name')} aria-label={$t('domain_name')} bind:value={d.name} spellcheck="false" autocapitalize="off" />
-                <input class="host" placeholder="&#123;name&#125;-$&#123;APP_DOMAIN&#125;" aria-label={$t('domain_host')} bind:value={d.domain} spellcheck="false" autocapitalize="off" />
+                <input class="host" placeholder="&#123;name&#125;.$&#123;APP_DOMAIN&#125;" aria-label={$t('domain_host')} bind:value={d.domain} spellcheck="false" autocapitalize="off" />
                 <button class="icon" aria-label={$t('move_up')} disabled={busy || i === 0} onclick={() => move(i, -1)}>↑</button>
                 <button class="icon" aria-label={$t('move_down')} disabled={busy || i === draft.domains.length - 1} onclick={() => move(i, 1)}>↓</button>
                 <button class="trash" aria-label={$t('remove')} disabled={busy || draft.domains.length === 1} onclick={() => removeDomain(i)}>✕</button>

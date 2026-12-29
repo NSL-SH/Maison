@@ -30,7 +30,7 @@ type Domain struct {
 	//
 	// It carries a `{name}` placeholder for the route's name, which is where the
 	// deployment's naming convention lives: `{name}.lan.example.com` gives an app a
-	// real subdomain, while `{name}-${APP_DOMAIN}` is the Yundera shape. The join is
+	// real subdomain, while `{name}-${APP_DOMAIN}` stays one label deep. The join is
 	// a DNS choice, not a proxy one, so it belongs to the domain rather than to the
 	// app or the dialect. A host written without the placeholder (every entry from
 	// before it existed) reads as `{name}-<host>`; see Template.

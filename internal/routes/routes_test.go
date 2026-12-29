@@ -11,7 +11,7 @@ import (
 )
 
 // primary is the deployment's own domain, the first entry of every labels setting.
-var primary = domains.Domain{Name: "primary", Domain: routing.PrimaryTemplate}
+var primary = domains.Domain{Name: "primary", Domain: routing.DashTemplate}
 
 // The deployment's two further domains, exactly as the Yundera Caddyfile treats
 // them: nip.io goes through the gateway's custom CA, sslip.io deliberately does not

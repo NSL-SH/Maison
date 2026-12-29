@@ -68,7 +68,7 @@ the shorter one could not be told apart from the longer one's.
 
 | Deployment | Default |
 |---|---|
-| `.env.app` has `APP_DOMAIN` | `labels` / `caddy`, one domain: `{name}-${APP_DOMAIN}` with no labels. Every store listing that still routes itself is left exactly as it was. |
+| `.env.app` has `APP_DOMAIN` | `labels` / `caddy`, two domains with no labels: `{name}.${APP_DOMAIN}`, the primary, then `{name}-${APP_DOMAIN}`, the deprecated dash form. A listing that still routes itself on the dash form keeps its routes and is cloned onto the dot one. |
 | no `APP_DOMAIN` (a standalone install) | `ports` with its defaults. |
 
 ### Managed by the deployment
@@ -309,6 +309,6 @@ no copy of the rules above. The panel is served by `GET`/`PUT /api/settings/rout
 
 Settings › Domains was a list of *additional* domains whose routes were cloned from
 an app's own labels. On the first start of a Maison that has the routing setting, a
-non-empty list becomes `labels` / `caddy` with the primary `{name}-${APP_DOMAIN}`
-first and every old entry after it; a managed list keeps its owner. The old endpoint,
+non-empty list becomes `labels` / `caddy` with the two default
+domains above first and every old entry after them; a managed list keeps its owner. The old endpoint,
 panel and CLI name are gone.

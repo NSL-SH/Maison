@@ -117,7 +117,7 @@ x-compose-app:
   parent: nextcloud                        # nests the tile under Nextcloud if installed
 
   # ── Click URL (mirrors the route below) ───────────────────────────────────
-  webui-host: wikinest-${APP_DOMAIN}       # ${domain} / ${DOMAIN} / ${APP_DOMAIN}
+  webui-host: wikinest.${APP_DOMAIN}       # ${domain} / ${DOMAIN} / ${APP_DOMAIN}
   webui-port: ""                           # URL port; empty behind the gateway (443)
   webui-scheme: https
   webui-path: /home
@@ -125,10 +125,10 @@ x-compose-app:
   # ── Routes: Maison writes the Caddy labels, on every deployment domain ───
   routes:
     - service: wikinest                    # default: main
-      name: wikinest                       # → wikinest-${APP_DOMAIN}
+      name: wikinest                       # → wikinest.${APP_DOMAIN}
       upstream-port: 3000
     - service: search
-      name: wikinest-search                # → wikinest-search-${APP_DOMAIN}
+      name: wikinest-search                # → wikinest-search.${APP_DOMAIN}
       upstream-port: 7700
       upstream-scheme: http
       insecure-upstream: false
@@ -143,7 +143,7 @@ x-compose-app:
   tips:
     en_us: |
       Sign in as **admin** — the password is in the credentials dialog.
-      Search runs at https://wikinest-search-${APP_DOMAIN}.
+      Search runs at https://wikinest-search.${APP_DOMAIN}.
     fr_fr: |
       Connectez-vous en **admin** — le mot de passe est dans la fenêtre des identifiants.
 
@@ -173,7 +173,7 @@ x-compose-app:
     ADMIN_PASSWORD: ${APP_DEFAULT_PASSWORD}|password:20
     ADMIN_PASSWORD_HASH: bcrypt:${ADMIN_PASSWORD}   # hashes a sibling, regenerated on change
   variables:
-    WIKINEST_URL: https://wikinest-${APP_DOMAIN}
+    WIKINEST_URL: https://wikinest.${APP_DOMAIN}
     SEARCH_URL: http://search:7700
 
   # ── Logins shown on first open; changeable from the Security tab ──────────

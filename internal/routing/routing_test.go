@@ -50,10 +50,11 @@ func TestNormalizeAddsTheNamePlaceholder(t *testing.T) {
 	}
 }
 
-// No setting: a box with a domain keeps routing as before; one without gets ports.
+// No setting: a box with a domain gets its dot form, the dash one behind it; one
+// without gets ports.
 func TestEffectiveDefaults(t *testing.T) {
 	pcs := Effective(nil, map[string]string{"APP_DOMAIN": "alice.nsl.sh"}, "")
-	if pcs.Renderer != Labels || len(pcs.Domains) != 1 || pcs.Domains[0].Domain != PrimaryTemplate {
+	if pcs.Renderer != Labels || len(pcs.Domains) != 2 || pcs.Domains[0].Domain != "{name}.${APP_DOMAIN}" || pcs.Domains[1].Domain != "{name}-${APP_DOMAIN}" {
 		t.Errorf("PCS default = %+v", pcs)
 	}
 	home := Effective(nil, nil, "192.168.1.10")
@@ -71,14 +72,20 @@ func TestMigrateTheOldDomainList(t *testing.T) {
 		t.Error("an empty list migrated to a setting")
 	}
 	s := Migrate([]domains.Domain{{Name: "sslip", Domain: "${APP_PUBLIC_IP_DASH}.sslip.io"}})
-	if s == nil || s.Renderer != Labels || len(s.Domains) != 2 {
+	if s == nil || s.Renderer != Labels || len(s.Domains) != 3 {
 		t.Fatalf("migrated = %+v", s)
 	}
-	if s.Domains[0].Domain != PrimaryTemplate || s.Domains[1].Domain != "{name}-${APP_PUBLIC_IP_DASH}.sslip.io" {
+	if s.Domains[0].Domain != PrimaryTemplate || s.Domains[1].Domain != DashTemplate || s.Domains[2].Domain != "{name}-${APP_PUBLIC_IP_DASH}.sslip.io" {
 		t.Errorf("domains = %+v", s.Domains)
 	}
 	if _, err := Normalize(*s); err != nil {
 		t.Errorf("a migrated setting does not validate: %v", err)
+	}
+
+	// An entry that is one of the default domains replaces it, labels included.
+	s = Migrate([]domains.Domain{{Name: "gw", Domain: "${APP_DOMAIN}", Labels: map[string]string{"import": "gateway_tls"}}})
+	if len(s.Domains) != 2 || s.Domains[1].Name != "gw" || s.Domains[1].Labels["import"] != "gateway_tls" {
+		t.Errorf("a default domain was duplicated: %+v", s.Domains)
 	}
 }
 

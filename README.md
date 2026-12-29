@@ -282,7 +282,7 @@ Maison does.
 | Key | Default | Meaning |
 |-----|---------|---------|
 | `APP_NET` | `mesh` | External network each app's main service joins. It must already exist. |
-| `APP_DOMAIN` | (empty) | Base domain apps are routed on (`myapp-${APP_DOMAIN}`). |
+| `APP_DOMAIN` | (empty) | Base domain apps are routed on (`myapp.${APP_DOMAIN}`). |
 | `APP_PUBLIC_IP*` | (empty) | Public IP(s), for routing domains templated on the address (`{name}-${APP_PUBLIC_IP_DASH}.sslip.io`). |
 | `APP_EMAIL`, `APP_DEFAULT_PASSWORD` | (empty), `changeme-please` | Seeded into apps that create an admin account on first boot; an installed app keeps the password it got. **Change the password.** Legacy: one password shared by every app, replaced by per-app [`secrets`](./docs/x-compose-app.md#secrets-and-variables) and [`credentials`](./docs/x-compose-app.md#credentials). |
 

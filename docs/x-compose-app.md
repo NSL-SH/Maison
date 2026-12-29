@@ -369,7 +369,7 @@ official app needs it and at least two unrelated proxies have the concept.
 
 **An app is told its own address.** Maison seeds `APP_URL`, `APP_HOST` and
 `ROUTE_<NAME>_URL` / `_HOST` into the app's `.env` before `files` and steps render, so
-a listing writes `URL: ${APP_URL}` rather than `https://outline-${APP_DOMAIN}`. See
+a listing writes `URL: ${APP_URL}` rather than `https://outline.${APP_DOMAIN}`. See
 [`routing.md`](./routing.md#the-apps-own-address).
 
 Non-HTTP listeners (BitTorrent, SMB, WireGuard) are not routes: they stay as
@@ -621,7 +621,7 @@ x-compose-app:
     SEARXNG_SECRET: hex:32
     DEX_PASSWORD_HASH: bcrypt:${APP_DEFAULT_PASSWORD}
   variables:                                # values are ALWAYS templates
-    OUTLINE_URL: https://outline-${APP_DOMAIN}
+    OUTLINE_URL: https://outline.${APP_DOMAIN}
 ```
 
 ```

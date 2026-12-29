@@ -23,8 +23,8 @@ func TestUnmanagedValuesStayInTheShapeOlderImagesRead(t *testing.T) {
 	}
 	s := New(path)
 	got := s.Get()
-	// The old domains list became the routing setting: the primary, then the entry.
-	if got.SMTP == nil || got.SMTP.Host != "relay" || got.Routing == nil || len(got.Routing.Domains) != 2 || got.Wallpaper != "/w.jpg" {
+	// The old domains list became the routing setting: the default domains, then the entry.
+	if got.SMTP == nil || got.SMTP.Host != "relay" || got.Routing == nil || len(got.Routing.Domains) != 3 || got.Wallpaper != "/w.jpg" {
 		t.Fatalf("legacy file not read: %+v", got)
 	}
 	if len(got.Managed) != 0 {
@@ -45,7 +45,7 @@ func TestUnmanagedValuesStayInTheShapeOlderImagesRead(t *testing.T) {
 		t.Fatalf("unmanaged smtp not written plain: %s", doc["smtp"])
 	}
 	var r routing.Setting
-	if err := json.Unmarshal(doc["routing"], &r); err != nil || len(r.Domains) != 2 || strings.Contains(string(doc["routing"]), `"managed"`) {
+	if err := json.Unmarshal(doc["routing"], &r); err != nil || len(r.Domains) != 3 || strings.Contains(string(doc["routing"]), `"managed"`) {
 		t.Fatalf("unmanaged routing not written plain: %s", doc["routing"])
 	}
 	if _, ok := doc["domains"]; ok {
@@ -60,7 +60,7 @@ func TestUnmanagedValuesStayInTheShapeOlderImagesRead(t *testing.T) {
 
 	// And the rewritten file reads back to the same thing.
 	again := New(path).Get()
-	if again.SMTP == nil || again.SMTP.Host != "relay" || again.Language != "fr_fr" || again.Routing == nil || len(again.Routing.Domains) != 2 {
+	if again.SMTP == nil || again.SMTP.Host != "relay" || again.Language != "fr_fr" || again.Routing == nil || len(again.Routing.Domains) != 3 {
 		t.Fatalf("round trip lost data: %+v", again)
 	}
 }
@@ -223,7 +223,7 @@ func TestWrappedUnmanagedFrom1150IsReadAndWrittenPlain(t *testing.T) {
 	}
 	s := New(path)
 	got := s.Get()
-	if got.Routing == nil || len(got.Routing.Domains) != 2 || got.Managed["smtp"] != "Yundera" {
+	if got.Routing == nil || len(got.Routing.Domains) != 3 || got.Managed["smtp"] != "Yundera" {
 		t.Fatalf("1.1.50 file misread: %+v", got)
 	}
 	if _, ok := got.IsManaged("routing"); ok {
