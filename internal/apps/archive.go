@@ -64,8 +64,8 @@ const EngineLocal = "local"
 // AppBackups is one app's archives, as the global Backups page groups them.
 type AppBackups struct {
 	App string `json:"app"`
-	// Orphan marks an app that no longer exists at <appsDir>/<app> — uninstalled,
-	// or never installed on this box. Its archives have no tile to hang off, so the
+	// Orphan marks an app that is not installed (InstalledCheck) — uninstalled, or
+	// never installed on this box. Its archives have no tile to hang off, so the
 	// global page is the only place they can be reached from.
 	Orphan  bool     `json:"orphan"`
 	Backups []Backup `json:"backups"`

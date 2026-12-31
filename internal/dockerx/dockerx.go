@@ -79,6 +79,8 @@ type Container struct {
 	// ProxyHosts are the site addresses the container's caddy-docker-proxy labels
 	// (`caddy`, `caddy_<n>`) claim, lowercased: the names the box really routes to it.
 	ProxyHosts []string
+	// Mounts are the host paths (or volume paths) the container mounts.
+	Mounts []string
 }
 
 // proxyHosts reads the site addresses out of caddy-docker-proxy labels. A label
@@ -150,6 +152,12 @@ func (c *Client) ListAllContainers(ctx context.Context) ([]Container, error) {
 				ports = append(ports, Port{Private: p.PrivatePort, Public: p.PublicPort, IP: p.IP, Proto: p.Type})
 			}
 		}
+		var mounts []string
+		for _, m := range ct.Mounts {
+			if m.Source != "" {
+				mounts = append(mounts, m.Source)
+			}
+		}
 		out = append(out, Container{
 			ID:          ct.ID,
 			Name:        name,
@@ -163,6 +171,7 @@ func (c *Client) ListAllContainers(ctx context.Context) ([]Container, error) {
 			Health:      parseHealth(ct.Status),
 			Ports:       ports,
 			ProxyHosts:  proxyHosts(ct.Labels),
+			Mounts:      mounts,
 		})
 	}
 	return out, nil

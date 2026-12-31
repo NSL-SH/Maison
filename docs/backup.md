@@ -1379,16 +1379,33 @@ DELETE /api/backups?engine=<id>&uninstalled=true       every uninstalled app's b
   it does not — "no other destination holds backups of this app: these are the last
   ones" — judged from its own listing, so an engine whose listing failed counts as
   holding nothing and the warning errs towards showing.
-- **Uninstalled only, checked on the server.** `Set.DeleteAllOf` re-reads whether the
-  app's folder exists at the moment of deleting and refuses an installed app with 409
-  (`backup.ErrInstalled`): the page's list can be minutes old. An installed app's
-  backups — the one taken before its last update among them — stay one row at a time.
+- **Uninstalled means nothing uses it, not just "no folder".** `apps.InstalledCheck`
+  answers for the list and the deletes alike. An app is installed when its folder has a
+  `docker-compose.yml`, or a container (stopped ones count) belongs to its project or
+  mounts its folder. A folder with neither was left behind by a removal made outside
+  Maison or an old migration, and its app is listed as uninstalled. When Docker does not
+  answer, a folder counts as installed: the answer permits deleting.
+- **A leftover folder is still backed up nightly.** The schedule goes by folder
+  (`Scheduler.Targets`), because the folder may hold data nobody has looked at. So the
+  app returns to the uninstalled list the night after its backups are cleared, for as
+  long as the folder is there. Maison does not delete the folder.
+- **Checked on the server, before every backup.** An installed app is refused with 409
+  (`backup.ErrInstalled`), and one that is reinstalled while its backups are going keeps
+  the rest: the page's list can be minutes old, and a long delete outlives the answer it
+  started from. An installed app's backups — the one taken before its last update among
+  them — stay one row at a time.
 - **Not while a backup or restore of the app runs.** A restore of an uninstalled app
   has no folder until it lands, so it looks uninstalled throughout; the per-app delete
-  answers 409 and the all-apps delete skips it.
+  answers 409 and the all-apps delete skips it. The other way round, a restore of an app
+  whose backups are being deleted answers 409.
 - **Backup by backup, past failures.** A snapshot that will not go is counted and its
-  reason returned (`DeleteResult`); the others still go. The request is detached from
-  the client (15 min bound), since a repository deletes snapshot by snapshot.
+  reason returned (`DeleteResult`); the others still go.
+- **In the background, one at a time.** A repository deletes snapshot by snapshot, about
+  ten seconds each, which outlasts what the gate and the gateway wait for. The DELETE
+  answers 202 with the run and `GET /api/backups/deletion` follows it (status, total,
+  deleted, failed, first error); a second one meanwhile is a 409. The page polls that and
+  picks up a run started before it was opened. The run is in memory: if Maison restarts
+  half-way, what is left is still listed and deleting again finishes the job.
 - **A bare `DELETE /api/backups` is a 400.** Without `uninstalled=true` it would read
   as "delete every backup", which this server does not do.
 - **Space on a repository comes back later.** Deleting a snapshot frees nothing until

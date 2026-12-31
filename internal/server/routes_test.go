@@ -103,8 +103,20 @@ func TestGlobalBackupRoutesAreReachable(t *testing.T) {
 	req = httptest.NewRequest(http.MethodDelete, "/api/backups?engine=local&uninstalled=true", nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"results"`) {
-		t.Errorf("DELETE uninstalled = %d %s; want 200 with results", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"status":"running"`) {
+		t.Errorf("DELETE uninstalled = %d %s; want 202 with the run", rec.Code, rec.Body.String())
+	}
+	req = httptest.NewRequest(http.MethodDelete, "/api/backups?engine=nope&uninstalled=true", nil)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("DELETE from an unknown engine = %d %s; want 400", rec.Code, rec.Body.String())
+	}
+	req = httptest.NewRequest(http.MethodGet, "/api/backups/deletion", nil)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"engine":"local"`) {
+		t.Errorf("GET deletion = %d %s; want the run just started", rec.Code, rec.Body.String())
 	}
 }
 

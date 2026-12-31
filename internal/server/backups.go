@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log"
 	"net/http"
 	"sync"
 	"time"
@@ -119,6 +118,9 @@ func (s *Server) handleStartRestore(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid body"})
 		return
 	}
+	if s.refuseRestoreDuringDelete(w, r, body.Engine, chi.URLParam(r, "id")) {
+		return
+	}
 	if err := s.apps.StartRestore(r.Context(), chi.URLParam(r, "id"), body.Engine, body.Name); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
@@ -200,6 +202,7 @@ func (s *Server) globalBackups(ctx context.Context) []engineBackups {
 	if s.engines == nil {
 		return []engineBackups{}
 	}
+	installed := s.installedCheck(ctx) // shared: one Docker listing at most for the page
 	ids := s.engines.IDs()
 	engines := make([]engineBackups, len(ids))
 	var wg sync.WaitGroup
@@ -207,7 +210,7 @@ func (s *Server) globalBackups(ctx context.Context) []engineBackups {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			engines[i] = s.engineBackupsOf(ctx, id)
+			engines[i] = s.engineBackupsOf(ctx, id, installed)
 		}()
 	}
 	wg.Wait()
@@ -215,7 +218,7 @@ func (s *Server) globalBackups(ctx context.Context) []engineBackups {
 }
 
 // engineBackupsOf is one engine's entry of the Backups page.
-func (s *Server) engineBackupsOf(ctx context.Context, id string) engineBackups {
+func (s *Server) engineBackupsOf(ctx context.Context, id string, installed func(app string) bool) engineBackups {
 	eb := engineBackups{Engine: id, Apps: []apps.AppBackups{}}
 	var list []apps.AppBackups
 	var wg sync.WaitGroup
@@ -223,7 +226,7 @@ func (s *Server) engineBackupsOf(ctx context.Context, id string) engineBackups {
 	go func() { defer wg.Done(); eb.Name, eb.Offsite = s.engineDisplay(ctx, id) }()
 	go func() {
 		defer wg.Done()
-		list = s.engines.ListAllIn(ctx, id, s.cfg.BackupsDir(), s.cfg.AppsDir())
+		list = s.engines.ListAllIn(ctx, id, s.cfg.BackupsDir(), installed)
 	}()
 	go func() { defer wg.Done(); eb.UserData = s.userDataViewIn(ctx, id) }()
 	wg.Wait()
@@ -365,89 +368,6 @@ func (s *Server) handleDeleteBackup(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
-// bulkDeleteTimeout bounds a bulk delete. A repository deletes snapshot by snapshot,
-// each a subprocess, so a long-uninstalled app with a year of nightlies is minutes of
-// work — and it must not stop half-way because the owner closed the tab.
-const bulkDeleteTimeout = 15 * time.Minute
-
-// bulkDeleteContext detaches a bulk delete from the request: a half-finished one is
-// harmless but leaves the owner a list that disagrees with what they just confirmed.
-func bulkDeleteContext(r *http.Request) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.WithoutCancel(r.Context()), bulkDeleteTimeout)
-}
-
-// restoreRunning reports whether a backup or restore is in flight for app. A restore
-// of an uninstalled app has no folder until it lands, so it looks uninstalled the
-// whole time it is running — and deleting the archive it is reading is the one thing
-// a bulk delete must never do.
-func (s *Server) restoreRunning(app string) bool {
-	if s.apps == nil {
-		return false
-	}
-	for _, st := range s.apps.Backups() {
-		if st.ID == app && st.Phase != apps.PhaseError {
-			return true
-		}
-	}
-	return false
-}
-
-// handleDeleteAppBackups removes every backup of one UNINSTALLED app from ONE engine.
-//
-// The same two rules as handleDeleteBackup, plus a third: the engine is required and
-// there is no "everywhere"; the names are validated; and the app must not be installed
-// (backup.ErrInstalled), re-checked here rather than trusted from the page.
-func (s *Server) handleDeleteAppBackups(w http.ResponseWriter, r *http.Request) {
-	app := chi.URLParam(r, "app")
-	engine := r.URL.Query().Get("engine")
-	if engine == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "engine is required"})
-		return
-	}
-	if s.restoreRunning(app) {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "a backup or restore of this app is running"})
-		return
-	}
-	ctx, cancel := bulkDeleteContext(r)
-	defer cancel()
-	res, err := s.engines.DeleteAllOf(ctx, engine, app, s.cfg.AppsDir())
-	if errors.Is(err, backup.ErrInstalled) {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
-		return
-	}
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
-	}
-	log.Printf("backups: deleted %d backup(s) of uninstalled app %s from %s (%d failed)", res.Deleted, app, engine, res.Failed)
-	writeJSON(w, http.StatusOK, map[string]any{"results": []backup.DeleteResult{res}})
-}
-
-// handleDeleteUninstalledBackups clears every uninstalled app's backups from ONE
-// engine. The query must say uninstalled=true: a bare DELETE /api/backups reads as
-// "delete every backup", which is not something this server does.
-func (s *Server) handleDeleteUninstalledBackups(w http.ResponseWriter, r *http.Request) {
-	engine := r.URL.Query().Get("engine")
-	if engine == "" || r.URL.Query().Get("uninstalled") != "true" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "engine and uninstalled=true are required"})
-		return
-	}
-	ctx, cancel := bulkDeleteContext(r)
-	defer cancel()
-	results, err := s.engines.DeleteUninstalled(ctx, engine, s.cfg.AppsDir(), s.restoreRunning)
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
-	}
-	deleted, failed := 0, 0
-	for _, res := range results {
-		deleted += res.Deleted
-		failed += res.Failed
-	}
-	log.Printf("backups: deleted %d backup(s) of %d uninstalled app(s) from %s (%d failed)", deleted, len(results), engine, failed)
-	writeJSON(w, http.StatusOK, map[string]any{"results": results})
-}
-
 // handleRestoreOrphan restores an archive for an app with no live folder, from
 // the global page. It reuses the same detached path as a per-app restore, which
 // handles the no-current-folder case by simply having nothing to archive first —
@@ -462,6 +382,9 @@ func (s *Server) handleRestoreOrphan(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid body"})
+		return
+	}
+	if s.refuseRestoreDuringDelete(w, r, body.Engine, chi.URLParam(r, "app")) {
 		return
 	}
 	if err := s.apps.StartRestore(r.Context(), chi.URLParam(r, "app"), body.Engine, body.Name); err != nil {

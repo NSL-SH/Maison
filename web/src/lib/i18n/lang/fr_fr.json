@@ -992,6 +992,8 @@
   "backups_last_copy_app": "Aucune autre destination ne garde de sauvegarde de cette application : ce sont les dernières.",
   "backups_last_copy_some": "Aucune autre destination ne garde de sauvegarde de {list} : ce sont les dernières.",
   "backups_space_later": "Ce stockage libère l'espace lors de son propre nettoyage, pas immédiatement.",
+  "backups_deleting_n": "Suppression… {done} sur {total}.",
+  "backups_deleting_leave": "Vous pouvez quitter cette page, elle continue toute seule.",
   "backups_deleted_n": "{count} sauvegardes supprimées.",
   "backups_delete_partial": "{failed} sauvegardes n'ont pas pu être supprimées : {error}",
   "password_show": "Afficher",

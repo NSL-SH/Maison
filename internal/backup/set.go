@@ -11,8 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"os"
-	"path/filepath"
 	"slices"
 	"sort"
 	"sync"
@@ -358,10 +356,10 @@ func logRead(err error, what string, p apps.Provider) {
 // that is gone from this box — because after a rebuild the only thing that still knows
 // the app existed is the repository.
 //
-// appsDir is consulted only to mark orphans; pass "" to skip that. backupsDir is
-// needed to measure folder archives, which Measure leaves to the callers that
-// actually display a size.
-func (s *Set) ListAll(ctx context.Context, backupsDir, appsDir string) []apps.AppBackups {
+// installed marks the orphans (apps.Registry.InstalledCheck); pass nil to skip that.
+// backupsDir is needed to measure folder archives, which Measure leaves to the callers
+// that actually display a size.
+func (s *Set) ListAll(ctx context.Context, backupsDir string, installed func(app string) bool) []apps.AppBackups {
 	// app -> every engine's backups of it, concatenated in registration order. Not
 	// deduped: see List for why (engine, app, stamp) is the identity.
 	byApp := map[string][]apps.Backup{}
@@ -376,14 +374,14 @@ func (s *Set) ListAll(ctx context.Context, backupsDir, appsDir string) []apps.Ap
 		}
 	}
 
-	return groupApps(byApp, backupsDir, appsDir)
+	return groupApps(byApp, backupsDir, installed)
 }
 
 // ListAllIn is ListAll for ONE engine — the shape the Backups page reads, because it
 // shows a tab per engine and each tab is that engine's repository, not a view of a
 // union. Totals are per engine for the same reason: a header summing across engines
 // would describe a quantity of storage nobody is paying for.
-func (s *Set) ListAllIn(ctx context.Context, engine, backupsDir, appsDir string) []apps.AppBackups {
+func (s *Set) ListAllIn(ctx context.Context, engine, backupsDir string, installed func(app string) bool) []apps.AppBackups {
 	p, ok := s.Get(engine)
 	if !ok {
 		return nil
@@ -393,11 +391,11 @@ func (s *Set) ListAllIn(ctx context.Context, engine, backupsDir, appsDir string)
 		logRead(err, "list all", p)
 		return nil
 	}
-	return groupApps(got, backupsDir, appsDir)
+	return groupApps(got, backupsDir, installed)
 }
 
 // groupApps turns app -> backups into the page's per-app groups, measured and sorted.
-func groupApps(byApp map[string][]apps.Backup, backupsDir, appsDir string) []apps.AppBackups {
+func groupApps(byApp map[string][]apps.Backup, backupsDir string, installed func(app string) bool) []apps.AppBackups {
 	out := make([]apps.AppBackups, 0, len(byApp))
 	for app, all := range byApp {
 		list := apps.Measure(backupsDir, sortedBackups(all))
@@ -408,11 +406,7 @@ func groupApps(byApp map[string][]apps.Backup, backupsDir, appsDir string) []app
 		for i := range list {
 			total += list[i].Size
 		}
-		orphan := false
-		if appsDir != "" {
-			_, err := os.Stat(filepath.Join(appsDir, app))
-			orphan = err != nil
-		}
+		orphan := installed != nil && !installed(app)
 		out = append(out, apps.AppBackups{App: app, Orphan: orphan, Backups: list, Total: total})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].App < out[j].App })
@@ -517,18 +511,46 @@ var ErrInstalled = errors.New("this app is installed; its backups are deleted on
 type DeleteResult struct {
 	App     string `json:"app"`
 	Deleted int    `json:"deleted"`
-	// Failed counts the backups that are still there. Error is the first reason, which
-	// is the one the page shows: the rest are almost always the same sentence.
+	// Failed counts the backups that are still there because deleting them failed.
+	// Error is the first reason, which is the one the page shows: the rest are almost
+	// always the same sentence.
 	Failed int    `json:"failed,omitempty"`
 	Error  string `json:"error,omitempty"`
 }
 
-// installed is the orphan test groupApps uses, asked again at the moment of deleting.
-// The page's list can be minutes old, and an app reinstalled since it loaded is no
-// longer the uninstalled app the owner agreed to clear.
-func installed(appsDir, app string) bool {
-	_, err := os.Stat(filepath.Join(appsDir, app))
-	return err == nil
+// BulkDelete is what a bulk delete needs to know about the box, and who follows it.
+type BulkDelete struct {
+	// Installed is required: with no way to tell an installed app from an uninstalled
+	// one there is nothing to stand on, and the answer is a refusal. It is asked again
+	// before every backup, not once — the page's list can be minutes old, a repository
+	// takes seconds per snapshot, and an app reinstalled meanwhile is no longer the
+	// uninstalled app the owner agreed to clear.
+	Installed func(app string) bool
+	// Skip names an app to leave alone whatever its state, or nil. The server passes
+	// the apps a restore is running for: a restore of an uninstalled app has no folder
+	// yet, so it looks uninstalled until it lands. Asked before every backup too.
+	Skip func(app string) bool
+	// Progress, or nil, is told how many backups there are once they are counted, then
+	// again after each one.
+	Progress func(BulkProgress)
+}
+
+// BulkProgress is how far a bulk delete has got, over every app it covers.
+type BulkProgress struct {
+	Total   int `json:"total"`
+	Deleted int `json:"deleted"`
+	Failed  int `json:"failed"`
+}
+
+func (o BulkDelete) report(p BulkProgress) {
+	if o.Progress != nil {
+		o.Progress(p)
+	}
+}
+
+// spared reports whether app may not be touched at this moment.
+func (o BulkDelete) spared(app string) bool {
+	return o.Installed == nil || o.Installed(app) || (o.Skip != nil && o.Skip(app))
 }
 
 // DeleteAllOf removes every backup of one uninstalled app from ONE engine.
@@ -537,15 +559,12 @@ func installed(appsDir, app string) bool {
 // data disk must leave its offsite snapshots alone. It deletes backup by backup and
 // carries on past a failure, so one stuck snapshot does not keep the rest, and the
 // result says how many are left.
-//
-// appsDir is required: with no way to tell an installed app from an uninstalled one,
-// there is nothing to stand on, and the answer is a refusal.
-func (s *Set) DeleteAllOf(ctx context.Context, engine, app, appsDir string) (DeleteResult, error) {
+func (s *Set) DeleteAllOf(ctx context.Context, engine, app string, o BulkDelete) (DeleteResult, error) {
 	res := DeleteResult{App: app}
 	if !apps.ValidProjectName(app) {
 		return res, fmt.Errorf("invalid app name: %s", app)
 	}
-	if appsDir == "" || installed(appsDir, app) {
+	if o.Installed == nil || o.Installed(app) {
 		return res, ErrInstalled
 	}
 	p, ok := s.Get(engine)
@@ -558,28 +577,40 @@ func (s *Set) DeleteAllOf(ctx context.Context, engine, app, appsDir string) (Del
 	if err != nil {
 		return res, err
 	}
+	prog := BulkProgress{Total: len(list)}
+	o.report(prog)
+	return deleteEach(ctx, p, app, list, o, &prog), nil
+}
+
+// deleteEach deletes one app's backups, stopping if the app comes back meanwhile.
+func deleteEach(ctx context.Context, p apps.Provider, app string, list []apps.Backup, o BulkDelete, prog *BulkProgress) DeleteResult {
+	res := DeleteResult{App: app}
 	for _, b := range list {
+		if o.spared(app) {
+			break
+		}
 		if err := p.Delete(ctx, app, b.Name); err != nil {
 			res.Failed++
+			prog.Failed++
 			if res.Error == "" {
 				res.Error = err.Error()
 			}
-			continue
+		} else {
+			res.Deleted++
+			prog.Deleted++
 		}
-		res.Deleted++
+		o.report(*prog)
 	}
-	return res, nil
+	return res
 }
 
 // DeleteUninstalled clears every uninstalled app's backups from ONE engine — the
-// "delete all" over the page's uninstalled list. skip names an app to leave alone
-// whatever its state (the server passes the apps a restore is running for: a restore
-// of an uninstalled app has no folder yet, so it looks uninstalled until it lands).
+// "delete all" over the page's uninstalled list.
 //
 // One result per app it found, in name order; an app it skipped or that turned out to
 // be installed has none.
-func (s *Set) DeleteUninstalled(ctx context.Context, engine, appsDir string, skip func(app string) bool) ([]DeleteResult, error) {
-	if appsDir == "" {
+func (s *Set) DeleteUninstalled(ctx context.Context, engine string, o BulkDelete) ([]DeleteResult, error) {
+	if o.Installed == nil {
 		return nil, ErrInstalled
 	}
 	p, ok := s.Get(engine)
@@ -590,25 +621,22 @@ func (s *Set) DeleteUninstalled(ctx context.Context, engine, appsDir string, ski
 	if err != nil {
 		return nil, err
 	}
+	var prog BulkProgress
 	names := make([]string, 0, len(all))
-	for app := range all {
-		names = append(names, app)
+	for app, list := range all {
+		if apps.ValidProjectName(app) && !o.spared(app) {
+			names = append(names, app)
+			prog.Total += len(list)
+		}
 	}
 	sort.Strings(names)
+	o.report(prog)
 	out := []DeleteResult{}
 	for _, app := range names {
-		if (skip != nil && skip(app)) || installed(appsDir, app) {
+		if o.spared(app) {
 			continue
 		}
-		res, err := s.DeleteAllOf(ctx, engine, app, appsDir)
-		if errors.Is(err, ErrInstalled) {
-			continue
-		}
-		if err != nil {
-			res.Failed = len(all[app])
-			res.Error = err.Error()
-		}
-		out = append(out, res)
+		out = append(out, deleteEach(ctx, p, app, sortedBackups(all[app]), o, &prog))
 	}
 	return out, nil
 }
