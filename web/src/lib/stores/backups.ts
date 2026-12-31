@@ -26,7 +26,7 @@ export interface Backup {
 /** One app's backups, as the global Backups page groups them. */
 export interface AppBackups {
   app: string
-  /** No folder at AppData/<app>: uninstalled, or never installed here. Its
+  /** Not installed: no folder at AppData/<app>, or one left behind that nothing uses. Its
    *  archives have no tile to hang off, so this page is the only way to reach
    *  them — which is the reason the page exists. */
   orphan: boolean
@@ -195,31 +195,34 @@ export function deleteBackup(app: string, name: string, engine: string): Promise
   )
 }
 
-/** What a bulk delete did to one app's backups in one engine. `failed` backups are
- *  still there, and `error` is the first reason. */
-export interface DeleteResult {
-  app: string
+/** The last bulk delete, or the one running. It runs on the server, not in the request:
+ *  a repository takes about ten seconds per backup, so it outlasts any request and the
+ *  page with it. `failed` backups are still there, and `error` is the first reason. */
+export interface BulkDeleteRun {
+  status: 'idle' | 'running' | 'done' | 'error'
+  engine?: string
+  /** The app being cleared; absent when it is every uninstalled app. */
+  app?: string
+  total: number // 0 until the backups have been counted
   deleted: number
-  failed?: number
+  failed: number
   error?: string
 }
 
-/** Deletes every backup of one UNINSTALLED app from ONE engine. The server refuses an
- *  installed app (409): its backups go one row at a time. */
-export async function deleteAppBackups(app: string, engine: string): Promise<DeleteResult[]> {
-  const r = await api.del<{ results: DeleteResult[] }>(
-    `/api/backups/${encodeURIComponent(app)}?engine=${encodeURIComponent(engine)}`,
-  )
-  return r.results ?? []
+export function fetchBulkDelete(): Promise<BulkDeleteRun> {
+  return api.get<BulkDeleteRun>('/api/backups/deletion')
 }
 
-/** Deletes every uninstalled app's backups from ONE engine. Never across engines: the
- *  other destination may hold the only copy left. */
-export async function deleteUninstalledBackups(engine: string): Promise<DeleteResult[]> {
-  const r = await api.del<{ results: DeleteResult[] }>(
-    `/api/backups?engine=${encodeURIComponent(engine)}&uninstalled=true`,
-  )
-  return r.results ?? []
+/** Starts deleting every backup of one UNINSTALLED app from ONE engine. The server
+ *  refuses an installed app (409): its backups go one row at a time. */
+export function deleteAppBackups(app: string, engine: string): Promise<BulkDeleteRun> {
+  return api.del<BulkDeleteRun>(`/api/backups/${encodeURIComponent(app)}?engine=${encodeURIComponent(engine)}`)
+}
+
+/** Starts deleting every uninstalled app's backups from ONE engine. Never across
+ *  engines: the other destination may hold the only copy left. */
+export function deleteUninstalledBackups(engine: string): Promise<BulkDeleteRun> {
+  return api.del<BulkDeleteRun>(`/api/backups?engine=${encodeURIComponent(engine)}&uninstalled=true`)
 }
 
 /** What to call an engine on screen.

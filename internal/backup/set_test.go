@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -221,7 +222,7 @@ func TestListAllSeesAppsThatOnlyExistRemotely(t *testing.T) {
 	remote.Seed("nextcloud", newer)
 
 	// appsDir is a directory with nothing in it: no app is installed.
-	got := New(local, remote).ListAll(context.Background(), t.TempDir(), t.TempDir())
+	got := New(local, remote).ListAll(context.Background(), t.TempDir(), installedIn(t.TempDir()))
 
 	if len(got) != 2 {
 		t.Fatalf("ListAll returned %d groups (%+v); want jellyfin and nextcloud", len(got), got)
@@ -244,7 +245,7 @@ func TestListAllMergesEnginesIntoOneGroupPerApp(t *testing.T) {
 	local.Seed("jellyfin", older)
 	remote.Seed("jellyfin", newer)
 
-	got := New(local, remote).ListAll(context.Background(), t.TempDir(), t.TempDir())
+	got := New(local, remote).ListAll(context.Background(), t.TempDir(), installedIn(t.TempDir()))
 
 	if len(got) != 1 {
 		t.Fatalf("ListAll returned %d groups; want 1", len(got))
@@ -262,7 +263,7 @@ func TestListAllSurvivesABrokenEngine(t *testing.T) {
 	local.Seed("jellyfin", older)
 	remote.ListErr = errors.New("repository unreachable")
 
-	got := New(local, remote).ListAll(context.Background(), t.TempDir(), t.TempDir())
+	got := New(local, remote).ListAll(context.Background(), t.TempDir(), installedIn(t.TempDir()))
 
 	if len(got) != 1 || got[0].App != "jellyfin" {
 		t.Fatalf("ListAll = %+v; want jellyfin from the working engine", got)
@@ -281,7 +282,7 @@ func TestListAllMarksOnlyMissingAppsAsOrphans(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, g := range New(remote).ListAll(context.Background(), t.TempDir(), appsDir) {
+	for _, g := range New(remote).ListAll(context.Background(), t.TempDir(), installedIn(appsDir)) {
 		want := g.App == "nextcloud"
 		if g.Orphan != want {
 			t.Errorf("%s: Orphan = %v; want %v", g.App, g.Orphan, want)
@@ -347,7 +348,7 @@ func TestListAllOverTheRealLocalEngine(t *testing.T) {
 	// sonarr has an archive but no app folder: uninstalled, and reachable only here.
 	seedDir(t, filepath.Join(cfg.BackupsDir(), "sonarr", older))
 
-	got := New(apps.NewLocalProvider(cfg)).ListAll(context.Background(), cfg.BackupsDir(), cfg.AppsDir())
+	got := New(apps.NewLocalProvider(cfg)).ListAll(context.Background(), cfg.BackupsDir(), installedIn(cfg.AppsDir()))
 
 	if len(got) != 2 {
 		t.Fatalf("ListAll = %+v; want jellyfin and sonarr", got)
@@ -375,7 +376,7 @@ func TestMeasureLeavesRemoteSizesAlone(t *testing.T) {
 	remote := backuptest.NewRemote("kopia")
 	remote.Seed("jellyfin", older)
 
-	got := New(remote).ListAll(context.Background(), t.TempDir(), t.TempDir())
+	got := New(remote).ListAll(context.Background(), t.TempDir(), installedIn(t.TempDir()))
 	if len(got) != 1 || len(got[0].Backups) != 1 {
 		t.Fatalf("ListAll = %+v; want one remote backup", got)
 	}
@@ -393,7 +394,7 @@ func TestListAllAsksEachEngineOnce(t *testing.T) {
 		remote.Seed(app, older)
 	}
 
-	got := New(remote).ListAll(context.Background(), t.TempDir(), t.TempDir())
+	got := New(remote).ListAll(context.Background(), t.TempDir(), installedIn(t.TempDir()))
 
 	if len(got) != 4 {
 		t.Fatalf("ListAll returned %d groups; want 4", len(got))
@@ -554,7 +555,7 @@ func TestDeleteAllOfClearsOneAppInOneEngine(t *testing.T) {
 	remote.Seed("jellyfin", newer)
 
 	s := New(local, remote)
-	res, err := s.DeleteAllOf(context.Background(), apps.EngineLocal, "jellyfin", t.TempDir())
+	res, err := s.DeleteAllOf(context.Background(), apps.EngineLocal, "jellyfin", BulkDelete{Installed: installedIn(t.TempDir())})
 	if err != nil {
 		t.Fatalf("DeleteAllOf: %v", err)
 	}
@@ -582,11 +583,11 @@ func TestDeleteAllOfRefusesAnInstalledApp(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := New(local)
-	if _, err := s.DeleteAllOf(context.Background(), apps.EngineLocal, "jellyfin", appsDir); !errors.Is(err, ErrInstalled) {
+	if _, err := s.DeleteAllOf(context.Background(), apps.EngineLocal, "jellyfin", BulkDelete{Installed: installedIn(appsDir)}); !errors.Is(err, ErrInstalled) {
 		t.Fatalf("err = %v; want ErrInstalled", err)
 	}
-	if _, err := s.DeleteAllOf(context.Background(), apps.EngineLocal, "jellyfin", ""); !errors.Is(err, ErrInstalled) {
-		t.Fatalf("with no apps dir, err = %v; want ErrInstalled", err)
+	if _, err := s.DeleteAllOf(context.Background(), apps.EngineLocal, "jellyfin", BulkDelete{}); !errors.Is(err, ErrInstalled) {
+		t.Fatalf("with no installed check, err = %v; want ErrInstalled", err)
 	}
 	if got := s.ListIn(context.Background(), apps.EngineLocal, "jellyfin"); len(got) != 1 {
 		t.Errorf("backups were deleted: %v", names(got))
@@ -598,7 +599,7 @@ func TestDeleteAllOfReportsAnUnreadableEngine(t *testing.T) {
 	remote := backuptest.NewRemote("kopia")
 	remote.Seed("jellyfin", older)
 	remote.ListErr = errors.New("repository unreachable")
-	if _, err := New(remote).DeleteAllOf(context.Background(), "kopia", "jellyfin", t.TempDir()); err == nil {
+	if _, err := New(remote).DeleteAllOf(context.Background(), "kopia", "jellyfin", BulkDelete{Installed: installedIn(t.TempDir())}); err == nil {
 		t.Fatal("DeleteAllOf over an unreadable engine succeeded")
 	}
 }
@@ -609,7 +610,7 @@ func TestDeleteAllOfCountsFailures(t *testing.T) {
 	remote.Seed("jellyfin", older)
 	remote.Seed("jellyfin", newer)
 	remote.DeleteErr = errors.New("locked")
-	res, err := New(remote).DeleteAllOf(context.Background(), "kopia", "jellyfin", t.TempDir())
+	res, err := New(remote).DeleteAllOf(context.Background(), "kopia", "jellyfin", BulkDelete{Installed: installedIn(t.TempDir())})
 	if err != nil {
 		t.Fatalf("DeleteAllOf: %v", err)
 	}
@@ -631,17 +632,64 @@ func TestDeleteUninstalledSparesInstalledAndSkipped(t *testing.T) {
 	}
 
 	s := New(local)
-	got, err := s.DeleteUninstalled(context.Background(), apps.EngineLocal, appsDir,
-		func(app string) bool { return app == "immich" })
+	var seen []BulkProgress
+	got, err := s.DeleteUninstalled(context.Background(), apps.EngineLocal, BulkDelete{
+		Installed: installedIn(appsDir),
+		Skip:      func(app string) bool { return app == "immich" },
+		Progress:  func(p BulkProgress) { seen = append(seen, p) },
+	})
 	if err != nil {
 		t.Fatalf("DeleteUninstalled: %v", err)
 	}
 	if len(got) != 1 || got[0].App != "nextcloud" || got[0].Deleted != 2 {
 		t.Fatalf("results = %+v; want nextcloud alone, 2 deleted", got)
 	}
+	// Counted up front, then one report per backup: what the page's counter shows.
+	want := []BulkProgress{{Total: 2}, {Total: 2, Deleted: 1}, {Total: 2, Deleted: 2}}
+	if !slices.Equal(seen, want) {
+		t.Errorf("progress = %+v; want %+v", seen, want)
+	}
 	for _, app := range []string{"jellyfin", "immich"} {
 		if l := s.ListIn(context.Background(), apps.EngineLocal, app); len(l) != 1 {
 			t.Errorf("%s was touched: %v", app, names(l))
 		}
+	}
+}
+
+// installedIn is the installed test these fixtures need: an app has a folder. The real
+// one is apps.NewInstalledCheck, tested there.
+func installedIn(dir string) func(app string) bool {
+	return func(app string) bool {
+		_, err := os.Stat(filepath.Join(dir, app))
+		return err == nil
+	}
+}
+
+// A long delete outlives the moment it was asked for. An app that comes back, or that a
+// restore starts on, while its backups are going keeps the ones that are left.
+func TestDeleteUninstalledStopsWhenTheAppComesBack(t *testing.T) {
+	for _, how := range []string{"installed", "restoring"} {
+		t.Run(how, func(t *testing.T) {
+			remote := backuptest.NewRemote("kopia")
+			remote.Seed("jellyfin", older)
+			remote.Seed("jellyfin", newer)
+			back := false
+			o := BulkDelete{
+				Installed: func(string) bool { return back && how == "installed" },
+				Skip:      func(string) bool { return back && how == "restoring" },
+				Progress:  func(p BulkProgress) { back = p.Deleted == 1 },
+			}
+			s := New(remote)
+			got, err := s.DeleteUninstalled(context.Background(), "kopia", o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 1 || got[0].Deleted != 1 || got[0].Failed != 0 {
+				t.Errorf("results = %+v; want one deleted, then a stop", got)
+			}
+			if l := s.ListIn(context.Background(), "kopia", "jellyfin"); len(l) != 1 {
+				t.Errorf("left %v; want one backup", names(l))
+			}
+		})
 	}
 }

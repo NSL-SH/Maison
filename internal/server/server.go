@@ -87,6 +87,8 @@ type Server struct {
 	backupConf  *backupconfig.Store
 	backupSched *backup.Scheduler
 	userData    *backup.UserData
+	// bulkDelete is the bulk delete of uninstalled apps' backups (backupdelete.go).
+	bulkDelete bulkDeleteState
 
 	// keyMailMu serialises deciding whether the backup key still has to be mailed with
 	// mailing it — the boot-time retries and the detector loop both ask (backupkey.go).
@@ -697,6 +699,7 @@ func New(cfg config.Config, uiFS fs.FS) http.Handler {
 		// handleDeleteAppBackups.
 		r.Delete("/backups/{app}", s.handleDeleteAppBackups)
 		r.Delete("/backups", s.handleDeleteUninstalledBackups)
+		r.Get("/backups/deletion", s.handleBulkDelete)
 
 		r.Get("/store", s.handleStore)
 		r.Get("/store/sources", s.handleStoreSources)

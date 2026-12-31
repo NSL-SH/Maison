@@ -76,11 +76,12 @@
     deleteBackup,
     deleteAppBackups,
     deleteUninstalledBackups,
+    fetchBulkDelete,
     engineLabel,
     renderStamp,
     type EngineBackups,
     type Backup,
-    type DeleteResult,
+    type BulkDeleteRun,
   } from '../../stores/backups'
   import { backupLive, subscribeBackup } from '../../stores/backuplive'
   import { ApiError } from '../../api/client'
@@ -823,23 +824,38 @@
    *  Its backups take nothing on this disk (`used` is 0), which is how it is told. */
   const freesLater = $derived(!!active && active.used < active.total)
 
-  /** The bulk delete being confirmed or run: `<engine>:<app>`, or `<engine>:*` for all
+  /** The bulk delete being confirmed: `<engine>:<app>`, or `<engine>:*` for all
    *  uninstalled apps. Keyed by engine so switching tabs never arms the other one. */
   let bulkAsk = $state('')
-  let bulkBusy = $state('')
   /** The outcome, per engine. Not per app: a successful per-app delete removes the
    *  group it would have been shown in. */
   let bulkNote = $state<{ engine: string; text: string; bad: boolean } | null>(null)
   const bulkKey = (app: string) => `${active?.engine ?? ''}:${app}`
 
+  // The delete runs on the server and outlasts this page, so the page follows it rather
+  // than waiting on it — including one started before the page was opened.
+  let bulkRun = $state<BulkDeleteRun | null>(null)
+  const bulkRunning = $derived(bulkRun?.status === 'running')
+  /** The key of what is being deleted, '' when nothing is. */
+  const bulkBusy = $derived(bulkRunning ? `${bulkRun?.engine}:${bulkRun?.app || '*'}` : '')
+  const bulkHere = $derived(bulkRunning && bulkRun?.engine === active?.engine)
+  const bulkProgress = $derived(
+    bulkRun?.total
+      ? $t('backups_deleting_n', {
+          done: String(bulkRun.deleted + bulkRun.failed),
+          total: String(bulkRun.total),
+        })
+      : `${$t('backup_deleting')}…`,
+  )
+
   /** The uninstalled apps' block: folded, because it is the part of the page the owner
    *  visits least, and its heading already says how many and how much. It opens by
    *  itself while a filter is typed (a match hidden in a fold is no match), and while
-   *  a bulk delete is being confirmed or has just reported. */
+   *  a bulk delete is being confirmed, is running or has just reported. */
   let orphansOpenState = $state<boolean | null>(null)
   const orphansOpen = $derived(
     orphansOpenState ??
-      (!!query.trim() || bulkNote?.engine === active?.engine || (bulkAsk !== '' && bulkAsk.startsWith(bulkKey('')))),
+      (!!query.trim() || bulkHere || bulkNote?.engine === active?.engine || (bulkAsk !== '' && bulkAsk.startsWith(bulkKey('')))),
   )
 
   function askBulk(app: string) {
@@ -847,29 +863,52 @@
     bulkNote = null
   }
 
+  fetchBulkDelete()
+    .then((r) => {
+      if (r.status === 'running') bulkRun = r
+    })
+    .catch(() => {}) // the list says what is left either way
+
+  $effect(() => {
+    if (!bulkRunning) return
+    const id = setInterval(async () => {
+      let r: BulkDeleteRun
+      try {
+        r = await fetchBulkDelete()
+      } catch {
+        return // a missed poll is not a failed delete; the next one answers
+      }
+      if (!bulkRunning) return // an earlier, slower poll already reported the end
+      const engine = bulkRun?.engine ?? ''
+      bulkRun = r
+      if (r.status === 'running') return
+      // 'idle' is a server restarted half-way: nothing to report, the list is the truth.
+      if (r.status === 'error') bulkNote = { engine, text: r.error ?? '', bad: true }
+      else if (r.failed)
+        bulkNote = {
+          engine,
+          text: $t('backups_delete_partial', { failed: String(r.failed), error: r.error ?? '' }),
+          bad: true,
+        }
+      else if (r.status === 'done')
+        bulkNote = { engine, text: $t('backups_deleted_n', { count: String(r.deleted) }), bad: false }
+      loadArchives()
+    }, 2000)
+    return () => clearInterval(id)
+  })
+
   async function runBulk(app: string) {
     if (!active) return
     const engine = active.engine
-    const key = bulkKey(app)
     bulkAsk = ''
-    bulkBusy = key
     bulkNote = null
     busy = true
     try {
-      const results: DeleteResult[] =
-        app === '*' ? await deleteUninstalledBackups(engine) : await deleteAppBackups(app, engine)
-      const deleted = results.reduce((n, r) => n + r.deleted, 0)
-      const failed = results.reduce((n, r) => n + (r.failed ?? 0), 0)
-      const why = results.find((r) => r.error)?.error ?? ''
-      bulkNote = failed
-        ? { engine, text: $t('backups_delete_partial', { failed: String(failed), error: why }), bad: true }
-        : { engine, text: $t('backups_deleted_n', { count: String(deleted) }), bad: false }
+      bulkRun = app === '*' ? await deleteUninstalledBackups(engine) : await deleteAppBackups(app, engine)
     } catch (e) {
       bulkNote = { engine, text: e instanceof Error ? e.message : String(e), bad: true }
     } finally {
-      bulkBusy = ''
       busy = false
-      await loadArchives()
     }
   }
 
@@ -1215,7 +1254,7 @@
         {/if}
       {/if}
 
-      {#if orphanGroups.length || bulkNote?.engine === active.engine}
+      {#if orphanGroups.length || bulkHere || bulkNote?.engine === active.engine}
         <div class="uninstalled">
           <div class="subhead-row">
             <!-- The block's fold. Its heading carries what the folded rows would have
@@ -1261,6 +1300,9 @@
             }), lastHere.length ? $t('backups_last_copy_some', { list: lastHere.join(', ') }) : '')}
           {/if}
 
+          {#if bulkHere}
+            <p class="hint" role="status">{bulkProgress} {$t('backups_deleting_leave')}</p>
+          {/if}
           {#if bulkNote?.engine === active.engine}
             <p class={bulkNote.bad ? 'err' : 'hint'} role="status">{bulkNote.text}</p>
           {/if}
@@ -1313,7 +1355,7 @@
       <BackupRows
         backups={group.backups}
         showEngine={false}
-        {busy}
+        busy={busy || (group.orphan && bulkHere)}
         onrestore={(b) => restore(group.app, b)}
         ondelete={(b) => remove(group.app, b)}
       />

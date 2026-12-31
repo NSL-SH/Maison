@@ -992,6 +992,8 @@
   "backups_last_copy_app": "No other destination holds backups of this app: these are the last ones.",
   "backups_last_copy_some": "No other destination holds backups of {list}: these are the last ones.",
   "backups_space_later": "This storage frees the space during its own clean-up, not straight away.",
+  "backups_deleting_n": "Deleting… {done} of {total}.",
+  "backups_deleting_leave": "You can leave this page, it carries on by itself.",
   "backups_deleted_n": "Deleted {count} backups.",
   "backups_delete_partial": "{failed} backups could not be deleted: {error}",
   "password_show": "Show",
